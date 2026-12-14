@@ -1,0 +1,9 @@
+{
+  "name": "mise GUI",
+  "slug": "mise-gui",
+  "identifier": "com.guaqun.misegui",
+  "version": "0.1.0",
+  "icon": "resources/icon.png",
+  "main": ".",
+  "out": "build"
+}
