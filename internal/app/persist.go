@@ -10,9 +10,13 @@ import (
 type PersistedState struct {
 	WorkDir             string   `json:"work_dir"`
 	RecentDirs          []string `json:"recent_dirs"`
+	PythonScanRoots     []string `json:"python_scan_roots,omitempty"`
 	LastPage            string   `json:"last_page,omitempty"`
 	ThemeMode           string   `json:"theme_mode,omitempty"` // "system", "light", "dark"
 	CheckUpdateOnLaunch bool     `json:"check_update_on_launch,omitempty"`
+	ProxyMode           string   `json:"proxy_mode,omitempty"` // "system", "manual", "direct"
+	ProxyURL            string   `json:"proxy_url,omitempty"`
+	ProxyNoProxy        string   `json:"proxy_no_proxy,omitempty"`
 	WindowWidth         int      `json:"window_width,omitempty"`
 	WindowHeight        int      `json:"window_height,omitempty"`
 	WindowX             int      `json:"window_x,omitempty"`
@@ -63,6 +67,12 @@ func savePersistedState(ps PersistedState) {
 		return
 	}
 	tmpPath := tmp.Name()
+	// Tighten state.json to 0600 because proxy URL may contain credentials.
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)

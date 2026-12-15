@@ -2,7 +2,7 @@ package app
 
 import (
 	"fmt"
-	"strings"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -13,276 +13,48 @@ import (
 
 const miseInstallDocsURL = "https://mise.jdx.dev/installing-mise.html"
 
+var settingsRowStyle = s.Of(
+	s.Width(s.Fill),
+	s.Padding(10, 0),
+	s.Align(s.Center),
+	s.Justify(s.SpaceBetween),
+	s.Gap(12),
+	s.BorderWidth(1, 0, 0, 0),
+	s.BorderColor(hairlineCol),
+)
+
 func settingsView(st *State) {
 	c := ui.Current()
 	isBusy := func() bool { return st.BusyMessage.Get() != "" }
 
-	// Lazy-load settings on first visit
 	if !st.SettingsLoaded.Peek() && !st.SettingsLoading.Peek() {
 		st.LoadSettings(c)
 	}
+
+	ui.Watch(st.ProxyMode.Get, func(mode, _ int) {
+		st.ApplyProxyMode(c, mode)
+	})
 
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Show(func() bool { return st.SettingsErr.Get() != "" }, func() {
 			errorBanner(st, st.SettingsErr)
 		})
 
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
-			// Action bar
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Gap(12),
-			).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("mise 全局设置").Style(cardTitle)
-					ui.Show(st.SettingsLoading, func() {
-						ui.Spinner().Label("正在读取设置")
-					})
-				})
-
-				ui.Button("重新检测").Style(compactBtn).Disabled(func() bool {
-					return st.SettingsLoading.Get()
-				}).OnClick(func() {
-					st.LoadSettings(c)
-				})
-			})
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(6, 24, 20, 24), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
 				self := st.MiseSelf.Get()
 				cur := st.GoSetGobin.Get()
 				pathStatus := st.GoBinPath.Get()
 				migrable := st.MigrableGoTools.Get()
 
-				// Card 1: mise self-update & info (clearly distinguished from upgrading tools)
+				// Card 1: mise 本体
 				miseSelfUpdateCard(st, c, self, isBusy)
 
-				isIndependent := !cur.Effective
+				// Card 2: 网络代理
+				proxySettingsCard(st, c)
 
-				// Main setting card: Go GOBIN strategy
-				ui.Column().Style(cardStyle).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-						ui.Column().Style(s.Gap(2)).Children(func() {
-							ui.Text("Go 工具安装位置（GOBIN 策略）").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-							ui.Text("控制 mise 是否将 GOBIN 指向当前 Go 版本的安装目录（对应 mise 设置 go.set_gobin）。").Style(mutedText)
-						})
-
-						if !cur.Explicit {
-							ui.Text("当前为 mise 默认（未显式设置）").Style(pillMuted)
-						} else if isIndependent {
-							ui.Text("当前: 独立目录 ~/go/bin").Style(pillSuccess)
-						} else {
-							ui.Text("当前: 显式 true（强制覆盖已有 GOBIN）").Style(pillAccent)
-						}
-					})
-
-					// Two radio-style option cards (never a bare toggle)
-					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-						gobinOptionCard(
-							isIndependent,
-							"独立目录 ~/go/bin",
-							"推荐",
-							pillSuccess,
-							"go install 的工具装到 ~/go/bin，升级 Go 版本不受影响。需要 ~/go/bin 在 PATH 中（下方可检测并提示）。",
-							"执行命令: mise settings set go.set_gobin false",
-							isBusy,
-							func() {
-								if isIndependent {
-									c.Toast("当前已启用独立目录 ~/go/bin")
-									return
-								}
-								st.PendingGoBinIndependent.Set(true)
-								st.ConfirmGoBinChange.Set(true)
-							},
-						)
-
-						gobinOptionCard(
-							!isIndependent,
-							"随 Go 版本（mise 默认）",
-							"mise 默认",
-							pillMuted,
-							"工具装到当前 Go 版本的 bin 目录（~/.local/share/mise/installs/go/<version>/bin），切换或升级 Go 后需在新版本下重新安装。",
-							"执行命令: mise settings unset go.set_gobin",
-							isBusy,
-							func() {
-								if !isIndependent && !cur.Explicit {
-									c.Toast("当前已是 mise 默认策略")
-									return
-								}
-								st.PendingGoBinIndependent.Set(false)
-								st.ConfirmGoBinChange.Set(true)
-							},
-						)
-					})
-
-					// PATH detection hint box (honest, no false positives)
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(12, 14),
-						s.Gap(6),
-						s.Radius(8),
-						s.Background(s.Palette.Background),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.Border),
-					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-								ui.Text("PATH 检测提示").Style(s.FontSize(12), s.FontWeight(s.Semibold))
-								if pathStatus.InMiseEnv || len(pathStatus.FoundConfigs) > 0 {
-									ui.Text("已检测到 go/bin 配置线索").Style(pillSuccess)
-								} else {
-									ui.Text("未在常见 Shell 配置中检测到 go/bin").Style(pillWarn)
-								}
-							})
-
-							ui.Button("复制检测命令").Style(compactBtn).OnClick(func() {
-								c.WriteClipboard(`echo $PATH | tr ':' '\n' | grep go/bin`)
-								c.Toast("已复制终端 PATH 检测命令")
-							})
-						})
-
-						if len(pathStatus.FoundConfigs) > 0 {
-							var names []string
-							for _, p := range pathStatus.FoundConfigs {
-								names = append(names, ShortPath(p))
-							}
-							ui.Text("检测到相关配置: "+strings.Join(names, "、")).Style(mutedText)
-						}
-						ui.Text("由于 GUI 进程不继承交互式终端的完整 PATH，请以终端实际结果为准：确认终端里 echo $PATH 包含 ~/go/bin。").Style(mutedText)
-					})
-
-					// Collapsible guide for Go upgrades without reinstalling
-					guideOpen := ui.NewSignal(false)
-					ui.Collapsible("升级 Go 不重装的配套说明", guideOpen, func() {
-						ui.Column().Style(
-							s.Width(s.Fill),
-							s.Padding(10, 14),
-							s.Gap(6),
-							s.Radius(8),
-							s.Background(s.Palette.Background),
-							s.BorderWidth(1),
-							s.BorderColor(s.Palette.Border),
-						).Children(func() {
-							ui.Text("• 选「独立目录 ~/go/bin」后，Go 升级只替换编译器本身，~/go/bin 里的已有工具原样可用，无需重装。").Style(mutedText)
-							ui.Text("• 如果希望某个 Go 工具长期也由 mise 统一管理版本，可用 go: 后端单独安装，与本开关完全不冲突：").Style(mutedText)
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-								ui.Text("mise use -g go:golang.org/x/tools/gopls").Style(monoText)
-								ui.Button("复制示例").Style(compactBtn).OnClick(func() {
-									c.WriteClipboard("mise use -g go:golang.org/x/tools/gopls")
-									c.Toast("已复制示例命令")
-								})
-							})
-						})
-					}).Style(s.Width(s.Fill))
-				})
-
-				// Existing Go tools migration card (split into Pending vs Existing/Skipped)
-				pendingTools, existingTools := mise.PartitionMigratedGoTools(migrable)
-				ui.Column().Style(cardStyle).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-						ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-							ui.Text("已有 Go 工具迁移检测").Style(cardTitle)
-							ui.Text("扫描 ~/.local/share/mise/installs/go/*/bin 下除 go / gofmt 外的可执行工具（仅复制，不删除原文件）。").Style(mutedText)
-						})
-
-						if len(pendingTools) > 0 {
-							ui.PrimaryButton(fmt.Sprintf("一键迁移复制到 ~/go/bin (%d)", len(pendingTools))).
-								Style(compactBtn).
-								Disabled(isBusy).
-								OnClick(func() {
-									st.ConfirmGoMigrate.Set(true)
-								})
-						} else {
-							ui.Button("无需迁移").Style(compactBtn).Disabled(true)
-						}
-					})
-
-					if len(migrable) == 0 {
-						ui.Text("未在 mise 管理的 Go 安装目录中发现需要迁移的第三方 Go 工具。").Style(mutedText)
-					} else {
-						// Section 1: Pending (not in ~/go/bin yet)
-						if len(pendingTools) > 0 {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Text("待迁移").Style(sectionHeading)
-									ui.Text(fmt.Sprintf("%d", len(pendingTools))).Style(pillAccent)
-								})
-								for _, t := range pendingTools {
-									tool := t
-									ui.Row().Style(subRowStyle).Children(func() {
-										ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
-											ui.Text(tool.Name).Style(monoText, s.FontWeight(s.Semibold))
-											ui.Text("Go " + tool.GoVersion).Style(pillMuted)
-											ui.Text(formatFileMeta(tool.SourceSize, tool.SourceModTime)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-											ui.Text(ShortPath(tool.SourcePath)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-										})
-										ui.Button("复制源路径").Style(compactBtn).OnClick(func() {
-											c.WriteClipboard(tool.SourcePath)
-											c.Toast("已复制 " + tool.Name + " 路径")
-										})
-									})
-								}
-							})
-						}
-
-						// Section 2: Existing in ~/go/bin (skipped by default)
-						if len(existingTools) > 0 {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Text("已存在，已跳过").Style(sectionHeading)
-									ui.Text(fmt.Sprintf("%d", len(existingTools))).Style(pillMuted)
-								})
-								ui.Text("installs 中的副本已闲置，升级 Go 时留在旧版本目录，无影响。").Style(mutedText)
-
-								for _, t := range existingTools {
-									tool := t
-									ui.Column().Style(
-										s.Width(s.Fill),
-										s.Padding(10, 12),
-										s.Gap(6),
-										s.Radius(10),
-										s.Background(cardSubtleBg),
-									).Children(func() {
-										ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-											ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
-												ui.Text(tool.Name).Style(monoText, s.FontWeight(s.Semibold))
-												ui.Text("Go " + tool.GoVersion).Style(pillMuted)
-												switch tool.Comparison {
-												case mise.GoToolSame:
-													ui.Text("已是同一份").Style(pillSuccess)
-												case mise.GoToolTargetNewer:
-													ui.Text("~/go/bin 的更新").Style(pillAccent)
-												case mise.GoToolSourceNewer:
-													ui.Text("installs 的更新").Style(pillWarn)
-												default:
-													ui.Text("大小不同").Style(pillWarn)
-												}
-											})
-
-											ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-												if tool.Comparison != mise.GoToolSame {
-													ui.Button("用 installs 的覆盖").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-														st.PendingOverwriteGoTool.Set(tool)
-														st.ConfirmSingleGoOverwrite.Set(true)
-													})
-												}
-												ui.Button("复制源路径").Style(compactBtn).OnClick(func() {
-													c.WriteClipboard(tool.SourcePath)
-													c.Toast("已复制 " + tool.Name + " 路径")
-												})
-											})
-										})
-
-										ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
-											ui.Text("~/go/bin: " + formatFileMeta(tool.TargetSize, tool.TargetModTime)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-											ui.Text("installs: " + formatFileMeta(tool.SourceSize, tool.SourceModTime)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-										})
-									})
-								}
-							})
-						}
-					}
-				})
+				// Card 3: Go 工具 (GOBIN + 迁移合并，零状态不渲染迁移行)
+				goToolsSettingsCard(st, c, cur, pathStatus, migrable, isBusy)
 			})
 		})
 	})
@@ -291,82 +63,60 @@ func settingsView(st *State) {
 func miseSelfUpdateCard(st *State, c *ui.Context, self mise.MiseSelfInfo, isBusy func() bool) {
 	_, _, upgradeCmd, canAutoUpgrade := mise.SelfUpdateCommand(self.Method)
 
-	ui.Column().Style(cardStyle).Children(func() {
+	moreMenu := func(m *ui.Menu) {
+		if self.BinaryPath != "" {
+			binPath := self.BinaryPath
+			m.Item("复制 mise 路径").Subtitle(ShortPath(binPath)).OnClick(func() {
+				c.WriteClipboard(binPath)
+				c.Toast("已复制 mise 路径")
+			})
+		}
+		m.Item("打开官方更新文档").OnClick(func() {
+			mygo.Shell.OpenExternal(miseInstallDocsURL)
+		})
+		m.Item("重新检测设置").OnClick(func() {
+			st.LoadSettings(c)
+		})
+	}
+
+	ui.Column().Style(cardStyle, s.Gap(0)).Children(func() {
 		// Card header
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Text("mise 本体与更新").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-				ui.Text("管理 mise 命令行本体版本（区别于「工具与版本」页中升级 Node / Go 等开发工具的 mise upgrade）。").Style(mutedText)
-			})
-
-			switch self.Status {
-			case mise.UpdateLatest:
-				ui.Text("已是最新").Style(pillSuccess)
-			case mise.UpdateAvailable:
-				ui.Text("有新版 " + self.Latest).Style(pillWarn)
-			case mise.UpdateUnavailable:
-				ui.Text("无法检查").Style(pillMuted)
-			default:
-				ui.Text("未检查更新").Style(pillMuted)
-			}
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 10, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+			ui.Text("mise 本体与更新").Style(cardTitle)
+			ui.Button("⋯").Label("更多选项").Style(s.Padding(3, 8), s.Radius(8), s.FontSize(13)).PopoverMenuButton(moreMenu)
 		})
 
-		// Metadata rows: version, install method, binary path, latest version
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(12, 14),
-			s.Gap(8),
-			s.Radius(8),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-					ui.Text("当前版本").Style(mutedText)
-					verText := self.Current
-					if verText == "" {
-						verText = "检测中…"
-					}
-					ui.Text(verText).Style(monoText, s.FontWeight(s.Semibold))
+		// Row 1: Version + Method + Status | Check Update + Upgrade (only when available)
+		ui.Row().Style(settingsRowStyle).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				verText := self.Current
+				if verText == "" {
+					verText = "检测中…"
+				}
+				tip := ShortPath(self.BinaryPath)
+				if self.ResolvedPath != "" && self.ResolvedPath != self.BinaryPath {
+					tip += " → " + ShortPath(self.ResolvedPath)
+				}
+				ui.Text("版本").Style(mutedText)
+				ui.Text(verText).Tooltip(tip).Style(monoText, s.FontWeight(s.Semibold))
 
-					ui.Text("安装方式").Style(mutedText)
-					methodStyle := pillMuted
-					if self.Method == mise.InstallHomebrew || self.Method == mise.InstallScript {
-						methodStyle = pillAccent
-					}
-					ui.Text(string(self.Method)).Style(methodStyle)
+				methodStyle := pillMuted
+				if self.Method == mise.InstallHomebrew || self.Method == mise.InstallScript {
+					methodStyle = pillAccent
+				}
+				ui.Text(string(self.Method)).Style(methodStyle)
 
-					if self.Latest != "" {
-						ui.Text("最新版本").Style(mutedText)
-						ui.Text(self.Latest).Style(monoText, s.FontWeight(s.Medium))
-					}
-				})
+				switch self.Status {
+				case mise.UpdateLatest:
+					ui.Text("已是最新").Style(pillSuccess)
+				case mise.UpdateAvailable:
+					ui.Text("有新版 " + self.Latest).Style(pillWarn)
+				case mise.UpdateUnavailable:
+					ui.Text("无法检查").Style(pillMuted)
+				}
 			})
 
-			// Binary path & symlink target
-			if self.BinaryPath != "" {
-				binPath := self.BinaryPath
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						ui.Text("安装路径").Style(mutedText)
-						pathLabel := ShortPath(binPath)
-						if self.ResolvedPath != "" && self.ResolvedPath != binPath {
-							pathLabel += " → " + ShortPath(self.ResolvedPath)
-						}
-						ui.Text(pathLabel).Style(monoText, s.SingleLine(true))
-					})
-					ui.Button("复制路径").Style(compactBtn).OnClick(func() {
-						c.WriteClipboard(binPath)
-						c.Toast("已复制 mise 路径")
-					})
-				})
-			}
-		})
-
-		// Action buttons row
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Button(func() string {
 					if st.SelfUpdateChecking.Get() {
 						return "检查中…"
@@ -378,48 +128,29 @@ func miseSelfUpdateCard(st *State, c *ui.Context, self mise.MiseSelfInfo, isBusy
 					st.CheckMiseUpdate(c)
 				})
 
-				if canAutoUpgrade {
-					ui.PrimaryButton("升级 mise 本体").Style(compactBtn).Disabled(func() bool {
-						return self.Status != mise.UpdateAvailable || isBusy()
-					}).Tooltip("执行: " + upgradeCmd).OnClick(func() {
+				if self.Status == mise.UpdateAvailable && canAutoUpgrade {
+					ui.PrimaryButton("升级").Style(compactBtn).Disabled(isBusy).Tooltip("执行: " + upgradeCmd).OnClick(func() {
 						st.ConfirmSelfUpdate.Set(true)
-					})
-				} else {
-					ui.Button("打开更新文档").Style(compactBtn).OnClick(func() {
-						mygo.Shell.OpenExternal(miseInstallDocsURL)
-					})
-					ui.Button("复制文档链接").Style(compactBtn).OnClick(func() {
-						c.WriteClipboard(miseInstallDocsURL)
-						c.Toast("已复制更新文档链接")
 					})
 				}
 			})
-
-			ui.Switch(st.CheckUpdateOnLaunch, "启动时检查更新")
 		})
 
-		// Built-in auto-update setting (self_update.auto)
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Padding(10, 12),
-			s.Radius(8),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Gap(10),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-		).Children(func() {
+		// Row 2: Check update on launch
+		ui.Row().Style(settingsRowStyle).Children(func() {
+			ui.Text("启动时检查更新").Style(s.FontSize(13))
+			ui.Switch(st.CheckUpdateOnLaunch, "")
+		})
+
+		// Row 3: Auto-update (Homebrew: single muted text; Script: toggle button)
+		ui.Row().Style(settingsRowStyle, s.Padding(10, 0, 0, 0)).Children(func() {
+			ui.Text("自动更新").Style(s.FontSize(13))
 			switch self.Method {
 			case mise.InstallScript:
-				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("mise 内置自动更新（self_update.auto）").Style(s.FontSize(12), s.FontWeight(s.Semibold))
-					ui.Text("通过 mise 自身的 self_update.auto 设置控制，GUI 不自建后台定时升级。").Style(mutedText)
-				})
 				enabled := st.SelfUpdateAuto.Get()
-				btnLabel := "开启自动更新"
+				btnLabel := "开启"
 				if enabled {
-					btnLabel = "关闭自动更新"
+					btnLabel = "关闭"
 				}
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					if enabled {
@@ -433,20 +164,279 @@ func miseSelfUpdateCard(st *State, c *ui.Context, self mise.MiseSelfInfo, isBusy
 					})
 				})
 			case mise.InstallHomebrew:
-				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("mise 内置自动更新（self_update.auto）").Style(s.FontSize(12), s.FontWeight(s.Semibold))
-					ui.Text("Homebrew 安装由 brew 管理更新，不使用 mise 内置自动更新。").Style(mutedText)
-				})
-				ui.Switch(ui.NewSignal(false), "由 brew 管理").Disabled(true)
+				ui.Text("由 Homebrew 管理更新").Style(mutedText)
 			default:
-				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("mise 内置自动更新（self_update.auto）").Style(s.FontSize(12), s.FontWeight(s.Semibold))
-					ui.Text("当前安装方式未知，请通过原包管理器或官方安装文档管理更新。").Style(mutedText)
-				})
-				ui.Switch(ui.NewSignal(false), "不可用").Disabled(true)
+				ui.Text("手动管理").Style(mutedText)
 			}
 		})
 	})
+}
+
+func proxySettingsCard(st *State, c *ui.Context) {
+	ui.Column().Style(cardStyle, s.Gap(0)).Children(func() {
+		// Card header
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 10, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+			ui.Text("网络代理").Style(cardTitle)
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Button(func() string {
+					if st.ProxyTesting.Get() {
+						return "测试中…"
+					}
+					return "测试连接"
+				}).Style(compactBtn).Disabled(st.ProxyTesting).OnClick(func() {
+					st.TestProxyConnection(c)
+				})
+				ui.Button("重新读取").Style(compactBtn).OnClick(func() {
+					st.RefreshProxyPreview(c)
+				})
+			})
+		})
+
+		// Row 1: Mode segmented
+		ui.Row().Style(settingsRowStyle).Children(func() {
+			ui.Text("代理模式").Style(s.FontSize(13))
+			ui.Segmented(st.ProxyMode, "跟随系统", "手动", "不使用代理").Label("代理模式")
+		})
+
+		// Row 2: Live effective proxy
+		ui.Row().Style(settingsRowStyle, s.Padding(10, 0, 0, 0)).Children(func() {
+			ui.Text("当前生效").Style(s.FontSize(13))
+			ui.Text(func() string {
+				return st.ProxyResolved.Get().SourceDesc
+			}).Style(monoText, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		})
+
+		if runtime.GOOS != "darwin" {
+			ui.Text("Windows/Linux 暂不读取系统代理，「跟随系统」等价于继承环境变量。").Style(mutedText, s.Padding(6, 0, 0, 0))
+		}
+
+		ui.Show(func() bool { return st.ProxyResolved.Get().PACWarning != "" }, func() {
+			ui.Text(func() string {
+				return "⚠ " + st.ProxyResolved.Get().PACWarning
+			}).Style(s.FontSize(12), s.TextColor(warnFg), s.Padding(6, 0, 0, 0))
+		})
+
+		ui.Show(func() bool { return st.ProxyTestResult.Get() != "" }, func() {
+			ui.Text(st.ProxyTestResult).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(6, 0, 0, 0))
+		})
+
+		// Manual inputs only when Manual mode (1) is selected
+		ui.Show(func() bool { return st.ProxyMode.Get() == 1 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0, 0, 0), s.Gap(8), s.BorderWidth(1, 0, 0, 0), s.BorderColor(hairlineCol)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.TextInput(st.ProxyURL).
+						Placeholder("http://127.0.0.1:7897（优先 HTTP 混合端口）").
+						OnSubmit(func() { st.SaveManualProxy(c) }).
+						Label("代理地址").
+						Style(s.Grow(1))
+					ui.PrimaryButton("保存").Style(compactBtn).OnClick(func() {
+						st.SaveManualProxy(c)
+					})
+				})
+				ui.TextInput(st.ProxyNoProxy).
+					Placeholder("NO_PROXY: localhost,127.0.0.1,::1,.local").
+					OnSubmit(func() { st.SaveManualProxy(c) }).
+					Label("NO_PROXY").
+					Style(s.Width(s.Fill))
+				ui.Show(func() bool { return st.ProxyErr.Get() != "" }, func() {
+					ui.Text(st.ProxyErr).Style(s.FontSize(12), s.TextColor(dangerFg))
+				})
+			})
+		})
+	})
+}
+
+func goToolsSettingsCard(st *State, c *ui.Context, cur mise.GoSetGobinSetting, pathStatus mise.GoBinPathStatus, migrable []mise.MigratedGoTool, isBusy func() bool) {
+	isIndependent := !cur.Effective
+	pendingTools, existingTools := mise.PartitionMigratedGoTools(migrable)
+
+	ui.Column().Style(cardStyle, s.Gap(0)).Children(func() {
+		// Card header
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 10, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+			ui.Text("Go 工具安装位置（GOBIN 策略）").Style(cardTitle)
+			if !cur.Explicit {
+				ui.Text("当前为 mise 默认（未显式设置）").Style(pillMuted)
+			} else if isIndependent {
+				ui.Text("~/go/bin").Style(pillSuccess)
+			} else {
+				ui.Text("显式 true").Style(pillAccent)
+			}
+		})
+
+		// Option 1: Independent ~/go/bin
+		gobinCompactOptionRow(
+			isIndependent,
+			"独立目录 ~/go/bin",
+			"推荐",
+			pillSuccess,
+			"go install 装到 ~/go/bin，升级 Go 版本不受影响。",
+			isBusy,
+			func() {
+				if isIndependent {
+					return
+				}
+				st.PendingGoBinIndependent.Set(true)
+				st.ConfirmGoBinChange.Set(true)
+			},
+		)
+
+		// Option 2: Follow Go version (mise default)
+		gobinCompactOptionRow(
+			!isIndependent,
+			"随 Go 版本目录",
+			"mise 默认",
+			pillMuted,
+			"装到当前 Go 版本的 bin 目录，升级 Go 后需重装。",
+			isBusy,
+			func() {
+				if !isIndependent && !cur.Explicit {
+					return
+				}
+				st.PendingGoBinIndependent.Set(false)
+				st.ConfirmGoBinChange.Set(true)
+			},
+		)
+
+		// PATH warning row ONLY when ~/go/bin is NOT detected in mise env or shell rc
+		if !pathStatus.InMiseEnv && len(pathStatus.FoundConfigs) == 0 {
+			ui.Row().Style(settingsRowStyle).Children(func() {
+				ui.Text("⚠ 未在常见 Shell 配置中检测到 ~/go/bin，请确认终端 PATH 包含它。").Style(s.FontSize(12), s.TextColor(warnFg), s.Grow(1))
+				ui.Button("复制检测命令").Style(compactBtn).OnClick(func() {
+					c.WriteClipboard(`echo $PATH | tr ':' '\n' | grep go/bin`)
+					c.Toast("已复制检测命令")
+				})
+			})
+		}
+
+		// Migration row ONLY rendered when migrable tools exist (zero state renders nothing!)
+		if len(migrable) > 0 {
+			migrateOpen := ui.NewSignal(false)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0, 0, 0), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(hairlineCol)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+					summary := fmt.Sprintf("检测到 %d 个 installs 中的 Go 工具（%d 待迁移 / %d 已跳过）", len(migrable), len(pendingTools), len(existingTools))
+					ui.Text(summary).Style(s.FontSize(12), s.FontWeight(s.Medium))
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						if len(pendingTools) > 0 {
+							ui.PrimaryButton(fmt.Sprintf("一键迁移 (%d)", len(pendingTools))).Style(compactBtn).Disabled(isBusy).OnClick(func() {
+								st.ConfirmGoMigrate.Set(true)
+							})
+						}
+						ui.Button(func() string {
+							if migrateOpen.Get() {
+								return "收起 ▴"
+							}
+							return "详情 ▾"
+						}).Style(compactBtn).OnClick(func() {
+							migrateOpen.Set(!migrateOpen.Peek())
+						})
+					})
+				})
+
+				ui.Show(migrateOpen, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(4, 0, 0, 0)).Children(func() {
+						for _, t := range pendingTools {
+							tool := t
+							ui.Row().Style(subRowStyle).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+									ui.Text(tool.Name).Style(monoText, s.FontWeight(s.Semibold))
+									ui.Text("待迁移").Style(pillAccent)
+									ui.Text("Go " + tool.GoVersion).Style(pillMuted)
+									ui.Text(formatFileMeta(tool.SourceSize, tool.SourceModTime)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								})
+								ui.Button("复制路径").Style(compactBtn).OnClick(func() {
+									c.WriteClipboard(tool.SourcePath)
+									c.Toast("已复制路径")
+								})
+							})
+						}
+						for _, t := range existingTools {
+							tool := t
+							ui.Row().Style(subRowStyle).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+									ui.Text(tool.Name).Style(monoText, s.FontWeight(s.Semibold))
+									ui.Text("已跳过").Style(pillMuted)
+									switch tool.Comparison {
+									case mise.GoToolSame:
+										ui.Text("已是同一份").Style(pillSuccess)
+									case mise.GoToolTargetNewer:
+										ui.Text("~/go/bin 更新").Style(pillAccent)
+									case mise.GoToolSourceNewer:
+										ui.Text("installs 更新").Style(pillWarn)
+									default:
+										ui.Text("大小不同").Style(pillWarn)
+									}
+									ui.Text(fmt.Sprintf("目标 %s / 源 %s", formatFileMeta(tool.TargetSize, tool.TargetModTime), formatFileMeta(tool.SourceSize, tool.SourceModTime))).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								})
+								if tool.Comparison != mise.GoToolSame {
+									ui.Button("覆盖").Style(compactBtn).Disabled(isBusy).OnClick(func() {
+										st.PendingOverwriteGoTool.Set(tool)
+										st.ConfirmSingleGoOverwrite.Set(true)
+									})
+								}
+							})
+						}
+					})
+				})
+			})
+		}
+
+		// Compact collapsible details for Go upgrade notes
+		ui.Row().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
+			guideOpen := ui.NewSignal(false)
+			ui.Collapsible("说明与 go: 后端示例", guideOpen, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 14), s.Gap(4)).Children(func() {
+					ui.Text("• 独立目录下，升级 Go 只换编译器，~/go/bin 工具原样可用。").Style(mutedText)
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text("• 需 mise 管版本可用: mise use -g go:golang.org/x/tools/gopls").Style(mutedText)
+						ui.Button("复制").Style(s.Padding(2, 6), s.FontSize(11)).OnClick(func() {
+							c.WriteClipboard("mise use -g go:golang.org/x/tools/gopls")
+							c.Toast("已复制")
+						})
+					})
+				})
+			}).Style(s.Width(s.Fill))
+		})
+	})
+}
+
+func gobinCompactOptionRow(selected bool, title, badgeText string, badgeStyle s.Attr, desc string, disabled func() bool, onSelect func()) {
+	ui.Row().
+		Style(
+			settingsRowStyle,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+		).
+		OnClick(func() {
+			if disabled() {
+				return
+			}
+			onSelect()
+		}).
+		Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+					ui.Text(badgeText).Style(badgeStyle)
+				})
+				ui.Text(desc).Style(mutedText)
+			})
+			if selected {
+				ui.Text("✓ 已启用").Style(pillAccent)
+			}
+		})
+}
+
+func formatFileMeta(size int64, modTime interface{ Format(string) string }) string {
+	var sizeStr string
+	switch {
+	case size >= 1024*1024:
+		sizeStr = fmt.Sprintf("%.1f MB", float64(size)/(1024*1024))
+	case size >= 1024:
+		sizeStr = fmt.Sprintf("%.1f KB", float64(size)/1024)
+	default:
+		sizeStr = fmt.Sprintf("%d B", size)
+	}
+	return fmt.Sprintf("%s · %s", sizeStr, modTime.Format("2006-01-02 15:04"))
 }
 
 func selfUpdateConfirmDialog(st *State) {
@@ -496,44 +486,6 @@ func selfUpdateAutoConfirmDialog(st *State) {
 	)
 }
 
-func gobinOptionCard(selected bool, title, badgeText string, badgeStyle s.Attr, desc, cmdHint string, disabled func() bool, onSelect func()) {
-	// Clean selectable option card (highlighted border + tint when active, no bare radio dot)
-	cardLook := s.Of(s.BorderWidth(1), s.BorderColor(cardBorderCol), s.Background(cardSubtleBg))
-	if selected {
-		cardLook = s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Background(cardBg))
-	}
-
-	ui.Column().
-		Style(
-			s.Width(s.Fill),
-			s.Padding(14, 16),
-			s.Radius(12),
-			s.Gap(6),
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
-			cardLook,
-		).
-		OnClick(func() {
-			if disabled() {
-				return
-			}
-			onSelect()
-		}).
-		Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-					ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-					ui.Text(badgeText).Style(badgeStyle)
-				})
-				if selected {
-					ui.Text("✓ 已启用").Style(pillAccent)
-				}
-			})
-			ui.Text(desc).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			ui.Text(cmdHint).Style(monoText, s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-		})
-}
-
 func gobinConfirmDialog(st *State) {
 	c := ui.Current()
 	ui.AlertDialog(
@@ -559,19 +511,6 @@ func gobinConfirmDialog(st *State) {
 			},
 		},
 	)
-}
-
-func formatFileMeta(size int64, modTime interface{ Format(string) string }) string {
-	var sizeStr string
-	switch {
-	case size >= 1024*1024:
-		sizeStr = fmt.Sprintf("%.1f MB", float64(size)/(1024*1024))
-	case size >= 1024:
-		sizeStr = fmt.Sprintf("%.1f KB", float64(size)/1024)
-	default:
-		sizeStr = fmt.Sprintf("%d B", size)
-	}
-	return fmt.Sprintf("%s · %s", sizeStr, modTime.Format("2006-01-02 15:04"))
 }
 
 func goMigrateConfirmDialog(st *State) {

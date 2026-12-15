@@ -499,3 +499,22 @@ func TestParseSelfUpdateAuto(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUVVenvAuto(t *testing.T) {
+	s1 := ParseUVVenvAuto("create|source\n", nil, true)
+	if !s1.Enabled || !s1.Explicit || s1.Effective != "create|source" {
+		t.Errorf("ParseUVVenvAuto(create|source) = %+v", s1)
+	}
+	s2 := ParseUVVenvAuto("false", nil, false)
+	if s2.Enabled || s2.Explicit {
+		t.Errorf("ParseUVVenvAuto(false) = %+v", s2)
+	}
+	s3 := ParseUVVenvAuto("", errors.New("not set"), false)
+	if s3.Enabled || s3.Explicit {
+		t.Errorf("ParseUVVenvAuto(err) = %+v", s3)
+	}
+	args := UVVenvAutoLocalArgs()
+	if !slices.Contains(args, "--local") || !slices.Contains(args, "python.uv_venv_auto") {
+		t.Errorf("UVVenvAutoLocalArgs must contain --local: %v", args)
+	}
+}

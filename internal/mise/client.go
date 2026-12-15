@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"misegui/internal/proxy"
 )
 
 // Client wraps invocations of the `mise` CLI in a given working directory.
@@ -345,7 +347,7 @@ func buildEnv() []string {
 		out = append(out, "PATH="+buildPathEnv("", shimsDir, extraPaths))
 	}
 	out = append(out, "NO_COLOR=1", "CLICOLOR=0", "MISE_YES=1")
-	return out
+	return proxy.ApplyToEnv(out, proxy.Current())
 }
 
 // extractJSONPayload trims any non-JSON prefix lines (e.g. "[WARN] ...") before parsing.

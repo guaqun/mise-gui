@@ -10,7 +10,13 @@
 
 ## 下载安装（macOS arm64）
 
-到 [Releases](https://github.com/guaqun/mise-gui/releases) 下载最新版
+推荐用 Homebrew 安装（自有 tap）：
+
+```bash
+brew install --cask guaqun/tap/mise-gui
+```
+
+或到 [Releases](https://github.com/guaqun/mise-gui/releases) 下载最新版
 `mise-gui-*-arm64.dmg`，打开后把 `mise GUI.app` 拖入「应用程序」。
 
 本应用未做 Apple 签名公证，从浏览器下载会带隔离标记，首次打开可能提示
@@ -29,6 +35,8 @@ Windows / Linux 暂未提供预编译包，尚未实机测试，请自行从源�
 
 ![工具与版本](docs/screenshots/tools.png)
 
+![Python 环境](docs/screenshots/python.png)
+
 ![配置 mise.toml](docs/screenshots/config.png)
 
 ![环境变量](docs/screenshots/env.png)
@@ -42,8 +50,8 @@ Windows / Linux 暂未提供预编译包，尚未实机测试，请自行从源�
 | 平台 | 状态 |
 |---|---|
 | macOS (arm64) | ✅ 日常使用，实机验证 |
-| Windows | ⚠️ 代码已做路径/配置目录兼容，**尚未实机测试，请自行测试**；遇到问题欢迎提 Issue 并附日志 |
-| Linux | ⚠️ 同上，未实机测试 |
+| Windows | ⚠️ 代码已做路径/配置目录兼容（代理跟随系统模式等价于继承环境变量），**尚未实机测试，请自行测试**；遇到问题欢迎提 Issue 并附日志 |
+| Linux | ⚠️ 同上（代理跟随系统模式等价于继承环境变量），未实机测试 |
 
 ## 核心功能
 
@@ -51,11 +59,15 @@ Windows / Linux 暂未提供预编译包，尚未实机测试，请自行从源�
 - **项目目录与 mise.toml 配置**：目录选择器/最近目录下拉/从 Finder 拖拽切换工作目录；配置文件列表（区分全局与项目级）；内置 TOML 编辑器，语法高亮、未保存提示、外部修改冲突检测、软链安全原子保存、`Cmd+S` 保存刷新。
 - **环境变量**：`mise env` 计算结果与来源；搜索、按来源筛选、「只看与系统不同」筛选；敏感变量默认脱敏；一键复制。
 - **健康检查（mise doctor）**：版本、Shell 激活与 Shims 状态、核心目录复制、警告分组折叠、未信任配置一键 trust、完整报告复制。
+- **Python 环境（uv / .venv）**：与 mise 清晰分工（mise 管 Python/uv 版本，uv 管项目 `.venv` 与依赖，强制 `--no-managed-python --no-python-downloads`，绝不下载独立 Python 或向系统 Python 装包）：
+  - **当前工作区详情**：自动识别 `uv` / `pyproject` / `requirements` / `仅 .venv` 项目类型，检查 `.venv` 健康状态（失效解释器红字标出 + 重建）、依赖冲突（`uv pip check`）、`uv.lock` 过期检测、包列表搜索（可编辑包标「本地」）、懒计算 `.venv` 占用大小、一键同步/重建/安全删除 `.venv`（符号链接不跟随）、以及 `mise` 项目级 `python.uv_venv_auto`（`--local`）一键开启。
+  - **项目扫描总览**：支持自定义扫描根目录，增量扫描所有 Python 项目（深度上限 4、跳过 `.git`/`node_modules`/`.venv` 内部与软链目录、上限 500 项、可取消），按「已失效 > 无环境 > 健康」排序，点击即切换查看详情。
 - **设置**：
   - mise 本体版本管理：当前版本/安装方式（Homebrew / 官方脚本）识别、检查更新、按安装方式升级（`brew upgrade mise` / `mise self-update`）。
+  - **网络代理**：支持「跟随系统（macOS 实时读取 `scutil --proxy`）/ 手动（HTTP/HTTPS/SOCKS5 + NO_PROXY，密码自动脱敏且 `state.json` 权限 `0600`）/ 不使用代理（强制剥离环境变量直连）」，同时作用于 `mise` 与 `uv` 子进程，支持一键测试连接。
   - Go 工具安装位置（GOBIN 策略）：独立目录 `~/go/bin`（推荐，升级 Go 不重装工具）/ 随 Go 版本，二选一并给出推荐；已有工具迁移检测，已存在默认跳过、覆盖单独确认。
   - 主题：跟随系统 / 浅色 / 深色。
-- **效率**：`Cmd+K` 命令面板（支持拼音关键词）、`Cmd+1..4` 切页、长命令流式输出+可取消+已用时长+完成系统通知、单实例（重复启动/点击通知只聚焦已有窗口）、窗口大小位置与上次页面记忆、命令日志。
+- **效率**：`Cmd+K` 命令面板（支持拼音关键词）、`Cmd+1..5` / `Cmd+,` 切页、长命令流式输出+可取消+已用时长+完成系统通知、单实例（重复启动/点击通知只聚焦已有窗口）、窗口大小位置与上次页面记忆、命令日志。
 
 ## 环境要求
 
@@ -87,7 +99,8 @@ CGO_ENABLED=0 go build -trimpath -tags mygo_noinspector \
 | 快捷键 | 功能 |
 |---|---|
 | `Cmd + K` | 命令面板 |
-| `Cmd + 1..4` | 切换 工具 / 配置 / 环境 / 健康检查 |
+| `Cmd + 1..5` | 切换 工具 / 配置 / 环境 / 健康检查 / Python 环境 |
+| `Cmd + ,` | 打开设置 |
 | `Cmd + F` | 聚焦搜索框 |
 | `Cmd + R` | 刷新当前目录 |
 | `Cmd + S` | 配置页保存 |

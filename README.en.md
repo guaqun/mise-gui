@@ -10,7 +10,13 @@ A pure-Go desktop manager for [mise](https://mise.en.dev), built with [MyGo](htt
 
 ## Download & Install (macOS arm64)
 
-Download the latest `mise-gui-*-arm64.dmg` from [Releases](https://github.com/guaqun/mise-gui/releases), open it, and drag `mise GUI.app` into Applications.
+Recommended: install via Homebrew (own tap):
+
+```bash
+brew install --cask guaqun/tap/mise-gui
+```
+
+Or download the latest `mise-gui-*-arm64.dmg` from [Releases](https://github.com/guaqun/mise-gui/releases), open it, and drag `mise GUI.app` into Applications.
 
 The app is not signed or notarized by Apple, so a browser download carries the quarantine flag and the first launch may report the app as "damaged" or from an unidentified developer. After dragging it into Applications, run this once in a terminal:
 
@@ -26,6 +32,8 @@ No prebuilt packages for Windows / Linux yet — they are untested on real hardw
 
 ![Tools & Versions](docs/screenshots/tools.png)
 
+![Python Environment](docs/screenshots/python.png)
+
 ![Config mise.toml](docs/screenshots/config.png)
 
 ![Environment Variables](docs/screenshots/env.png)
@@ -39,8 +47,8 @@ No prebuilt packages for Windows / Linux yet — they are untested on real hardw
 | Platform | Status |
 |---|---|
 | macOS (arm64) | ✅ Daily driver, verified on real hardware |
-| Windows | ⚠️ Path/config-directory compatibility is handled in code, but **untested on real hardware — please test yourself**; issues with logs are welcome |
-| Linux | ⚠️ Same as above, untested |
+| Windows | ⚠️ Path/config-directory compatibility is handled in code (System proxy mode falls back to env vars), but **untested on real hardware — please test yourself**; issues with logs are welcome |
+| Linux | ⚠️ Same as above (System proxy mode falls back to env vars), untested |
 
 ## Features
 
@@ -48,11 +56,15 @@ No prebuilt packages for Windows / Linux yet — they are untested on real hardw
 - **Project directory & mise.toml config**: switch working directory via picker, recent-directory dropdown, or drag & drop from Finder; list of loaded config files (global vs project); built-in TOML editor with syntax highlighting, unsaved-changes prompts, external-modification conflict detection, symlink-safe atomic saves, and `Cmd+S` to save and refresh.
 - **Environment variables**: results of `mise env` with sources; search, filter by source, "only what differs from the system" filter; sensitive values masked by default; one-click copy.
 - **Health check (mise doctor)**: version, shell activation and shims status, core directory copy buttons, grouped/collapsible warnings, one-click `mise trust` for untrusted configs, full report copy.
+- **Python environments (uv / .venv)**: clean separation of concerns (mise manages Python & uv versions; uv manages per-project `.venv` and dependencies with `--no-managed-python --no-python-downloads`, never downloading standalone Python or installing into system Python):
+  - **Workspace details**: detects `uv` / `pyproject` / `requirements` / `venv-only` projects, `.venv` health (broken interpreter highlighted + one-click rebuild), dependency conflict checks (`uv pip check`), `uv.lock` staleness detection, searchable package list (editable packages tagged), lazy `.venv` size calculation, symlink-safe `.venv` deletion, and one-click project-local `python.uv_venv_auto` (`--local`) activation in mise.
+  - **Project scan overview**: configurable scan roots with cancellable incremental scanning (max depth 4, skips `.git`/`node_modules`/`.venv` internals and symlinks, capped at 500), sorted by Broken > Missing > Healthy; click any row to inspect.
 - **Settings**:
   - mise itself: current version and install method detection (Homebrew / official installer), update check, upgrade via the matching method (`brew upgrade mise` / `mise self-update`).
+  - **Network proxy**: Follow System (live macOS `scutil --proxy`), Manual (HTTP/HTTPS/SOCKS5 + `NO_PROXY`, passwords redacted in UI/logs and `state.json` saved with `0600`), or Direct (strips proxy env vars); shared across both `mise` and `uv` subprocesses, with one-click connection test.
   - Go tool install location (GOBIN strategy): standalone `~/go/bin` (recommended — upgrading Go doesn't reinstall your tools) vs following the Go version, with a clear recommendation; migration scan for existing tools, existing files skipped by default, overwrite only with separate confirmation.
   - Theme: follow system / light / dark.
-- **Efficiency**: `Cmd+K` command palette (pinyin keywords supported), `Cmd+1..4` page switching, streaming long-running commands with cancel, elapsed time and completion notifications, single instance (relaunching or clicking a notification focuses the existing window), window geometry and last-page memory, command log.
+- **Efficiency**: `Cmd+K` command palette (pinyin keywords supported), `Cmd+1..5` / `Cmd+,` page switching, streaming long-running commands with cancel, elapsed time and completion notifications, single instance (relaunching or clicking a notification focuses the existing window), window geometry and last-page memory, command log.
 
 ## Requirements
 
@@ -84,7 +96,8 @@ CGO_ENABLED=0 go build -trimpath -tags mygo_noinspector \
 | Shortcut | Action |
 |---|---|
 | `Cmd + K` | Command palette |
-| `Cmd + 1..4` | Switch Tools / Config / Env / Health Check |
+| `Cmd + 1..5` | Switch Tools / Config / Env / Health Check / Python Environments |
+| `Cmd + ,` | Open Settings |
 | `Cmd + F` | Focus search box |
 | `Cmd + R` | Refresh current directory |
 | `Cmd + S` | Save on the config page |

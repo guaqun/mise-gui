@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -64,87 +65,33 @@ func toolsView(st *State) {
 			errorBanner(st, st.ErrorMsg)
 		})
 
-		// Scrollable dashboard: KPI overview cards + filter bar + single white tool list card
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
-			// Top KPI overview cards row
-			ui.Row().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-				// KPI 1: Active tools
-				ui.Column().Style(kpiCardStyle).Children(func() {
-					ui.Text("已激活工具").Style(sectionHeading)
-					ui.Text(func() string {
-						return fmt.Sprint(st.ActiveCnt.Get())
-					}).Style(kpiNumber, s.TextColor(successFg))
-					ui.Text(func() string {
-						return fmt.Sprintf("共 %d 个已安装", len(st.Tools.Get()))
-					}).Style(mutedText)
-				})
-
-				// KPI 2: Outdated tools
-				ui.Column().Style(kpiCardStyle).Children(func() {
-					ui.Text("可更新").Style(sectionHeading)
-					ui.Text(func() string {
-						return fmt.Sprint(st.OutdatedCnt.Get())
-					}).Style(kpiNumber, s.Dynamic(func() s.Attr {
-						if st.OutdatedCnt.Get() > 0 {
-							return s.TextColor(warnFg)
-						}
-						return s.TextColor(s.Palette.TextMuted)
-					}))
-					ui.Text(func() string {
-						if st.OutdatedCnt.Get() > 0 {
-							return "可一键升级"
-						}
-						return "全部已是最新"
-					}).Style(mutedText)
-				})
-
-				// KPI 3: Current workspace
-				ui.Column().Style(kpiCardStyle).Children(func() {
-					ui.Text("当前目录").Style(sectionHeading)
-					ui.Text(func() string {
-						wd := st.WorkDir.Get()
-						base := filepath.Base(wd)
-						if base == "" || base == "/" {
-							return ShortPath(wd)
-						}
-						return base
-					}).Style(s.FontSize(20), s.FontWeight(s.Bold), s.SingleLine(true))
-					ui.Text(func() string {
-						return ShortPath(st.WorkDir.Get())
-					}).Style(mutedText, s.SingleLine(true))
-				})
-
-				// KPI 4: mise version (click to jump to Settings)
-				ui.Column().Style(kpiCardStyle, s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() {
-					st.Page.Set(PageSettings)
-				}).Children(func() {
-					ui.Text("mise 本体").Style(sectionHeading)
-					ui.Text(func() string {
-						tok := mise.ExtractVersionToken(st.MiseVersion.Get())
-						if tok == "" {
-							return "…"
-						}
-						return tok
-					}).Style(s.FontSize(20), s.FontWeight(s.Bold), s.SingleLine(true))
-					ui.Text("前往设置检查更新 →").Style(mutedText)
-				})
-			})
-
-			// Filter & action toolbar row
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(6, 24, 20, 24), s.Gap(12)).Children(func() {
+			// Compact toolbar: search + filter + inline summary + actions
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
-				s.Gap(12),
+				s.Gap(10),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
 					ui.SearchField(st.ToolQuery).
-						Placeholder("搜索工具名或版本号… (⌘F)").
+						Placeholder("搜索工具或版本… (⌘F)").
 						Label("搜索工具").
-						Style(s.Width(240)).
+						Style(s.Width(210)).
 						Ref(&st.ToolsSearchRef)
 
 					ui.Segmented(st.ToolFilter, "全部", "已激活", "可更新").Label("过滤工具")
+
+					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						ui.Text(func() string {
+							return fmt.Sprintf("%d 已激活", st.ActiveCnt.Get())
+						}).Style(mutedText)
+						ui.Show(func() bool { return st.OutdatedCnt.Get() > 0 }, func() {
+							ui.Text(func() string {
+								return fmt.Sprintf("· %d 可更新", st.OutdatedCnt.Get())
+							}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(warnFg))
+						})
+					})
 				})
 
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -166,8 +113,8 @@ func toolsView(st *State) {
 			ui.Show(func() bool { return st.SelectedTools.Len() > 0 }, func() {
 				ui.Row().Style(
 					s.Width(s.Fill),
-					s.Padding(10, 16),
-					s.Radius(12),
+					s.Padding(8, 14),
+					s.Radius(10),
 					s.Background(accentBg),
 					s.Align(s.Center),
 					s.Justify(s.SpaceBetween),
@@ -175,7 +122,7 @@ func toolsView(st *State) {
 				).Children(func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("已选择 %d 个工具", st.SelectedTools.Len())
-					}).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(accentFg))
+					}).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(accentFg))
 
 					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.PrimaryButton("批量升级").Style(compactBtn).Disabled(isBusy).OnClick(func() {
@@ -191,9 +138,9 @@ func toolsView(st *State) {
 				})
 			})
 
-			// Tool list inside one floating white card
+			// Compact tool list inside one floating white card
 			ui.Show(func() bool { return st.Loading.Get() && len(st.Tools.Get()) == 0 }, func() {
-				ui.Row().Style(cardStyle, s.Padding(40, 20), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+				ui.Row().Style(cardStyle, s.Padding(36, 20), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 					ui.Spinner().Label("正在加载工具")
 					ui.Text("正在加载 mise 工具列表…").Style(mutedText)
 				})
@@ -201,17 +148,17 @@ func toolsView(st *State) {
 				ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
 					ui.Column().Style(
 						cardStyle,
-						s.Padding(44, 24),
+						s.Padding(40, 24),
 						s.Align(s.Center),
 						s.Gap(12),
 					).Children(func() {
-						ui.Text("📦").Style(s.FontSize(34))
+						ui.Text("📦").Style(s.FontSize(32))
 						ui.Text(func() string {
 							if strings.TrimSpace(st.ToolQuery.Get()) != "" || st.ToolFilter.Get() != 0 {
 								return "没有匹配的工具"
 							}
 							return "当前目录还没有安装任何工具"
-						}).Style(s.FontSize(16), s.FontWeight(s.Semibold))
+						}).Style(s.FontSize(15), s.FontWeight(s.Semibold))
 						ui.Text("可以从 mise registry 安装运行时，或在当前项目创建 mise.toml 管理版本。").Style(mutedText)
 						ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 							ui.PrimaryButton("+ 安装第一个工具").Disabled(isBusy).OnClick(openInstall)
@@ -222,9 +169,65 @@ func toolsView(st *State) {
 						})
 					})
 				}, func() {
-					ui.Column().Style(cardStyle, s.Padding(8, 0), s.Gap(0)).Children(func() {
-						ui.For(filtered, func(g mise.ToolGroup) string { return g.Name }, func(g mise.ToolGroup) {
-							toolCard(st, g)
+					ui.Dynamic(func() {
+						list := filtered.Get()
+						var coreTools, npmTools, otherTools []mise.ToolGroup
+						for _, g := range list {
+							backend, _ := stripBackendAndVersion(g.Name)
+							switch backend {
+							case "":
+								coreTools = append(coreTools, g)
+							case "npm":
+								npmTools = append(npmTools, g)
+							default:
+								otherTools = append(otherTools, g)
+							}
+						}
+						sortByDisp := func(items []mise.ToolGroup) {
+							slices.SortFunc(items, func(a, b mise.ToolGroup) int {
+								return strings.Compare(strings.ToLower(toolDisplayName(a.Name)), strings.ToLower(toolDisplayName(b.Name)))
+							})
+						}
+						sortByDisp(coreTools)
+						sortByDisp(npmTools)
+						sortByDisp(otherTools)
+
+						ui.Column().Style(cardStyle, s.Padding(4, 0), s.Gap(0)).Children(func() {
+							renderToolSection := func(heading string, items []mise.ToolGroup, showHeader bool) {
+								if len(items) == 0 {
+									return
+								}
+								if showHeader {
+									ui.Row().Style(
+										s.Width(s.Fill),
+										s.Padding(10, 16, 4, 16),
+										s.Align(s.Center),
+										s.Gap(6),
+									).Children(func() {
+										ui.Text(heading).Style(sectionHeading)
+										ui.Text(fmt.Sprintf("%d", len(items))).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+									})
+								}
+								for _, g := range items {
+									toolRow(st, g)
+								}
+							}
+
+							groupCount := 0
+							if len(coreTools) > 0 {
+								groupCount++
+							}
+							if len(npmTools) > 0 {
+								groupCount++
+							}
+							if len(otherTools) > 0 {
+								groupCount++
+							}
+							showHeaders := groupCount > 1 || len(npmTools) > 0 || len(otherTools) > 0
+
+							renderToolSection("工具", coreTools, showHeaders)
+							renderToolSection("npm 包", npmTools, showHeaders)
+							renderToolSection("其他", otherTools, showHeaders)
 						})
 					})
 				})
@@ -233,147 +236,58 @@ func toolsView(st *State) {
 	})
 }
 
-func toolBadge(name string) {
-	low := strings.ToLower(name)
-	var tag string
-	var bg, fg s.Color
-	switch {
-	case low == "go" || low == "golang":
-		tag, bg, fg = "Go", s.LightDark(s.Hex("#e0f2fe"), s.Hex("#0c4a6e")), s.LightDark(s.Hex("#0369a1"), s.Hex("#7dd3fc"))
-	case low == "node" || low == "nodejs":
-		tag, bg, fg = "JS", successBg, successFg
-	case low == "python":
-		tag, bg, fg = "Py", warnBg, warnFg
-	case low == "java":
-		tag, bg, fg = "Jv", dangerBg, dangerFg
-	case low == "rust" || low == "cargo":
-		tag, bg, fg = "Rs", warnBg, warnFg
-	case low == "bun" || low == "deno" || low == "pnpm" || low == "yarn":
-		tag, bg, fg = strings.ToUpper(low[:2]), accentBg, accentFg
-	case low == "zig":
-		tag, bg, fg = "Zg", warnBg, warnFg
-	case low == "uv" || low == "ruby" || low == "php":
-		tag, bg, fg = strings.ToUpper(low[:2]), accentBg, accentFg
-	default:
-		if len(name) >= 2 {
-			tag = strings.ToUpper(name[:2])
-		} else {
-			tag = strings.ToUpper(name)
-		}
-		bg, fg = s.Palette.SurfaceHover, s.Palette.Text
+func isGlobalSource(srcPath string) bool {
+	if srcPath == "" {
+		return true
 	}
-	ui.Box().Style(
-		s.Width(28),
-		s.Height(28),
-		s.Radius(7),
-		s.Background(bg),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-	).Children(func() {
-		ui.Text(tag).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fg))
-	})
+	globalDir := mise.GlobalConfigDir()
+	if globalDir == "" {
+		return false
+	}
+	cleanSrc := filepath.Clean(srcPath)
+	cleanGlobal := filepath.Clean(globalDir)
+	return cleanSrc == cleanGlobal || strings.HasPrefix(cleanSrc, cleanGlobal+string(filepath.Separator))
 }
 
-func toolCard(st *State, g mise.ToolGroup) {
-	c := ui.Current()
-	isBusy := func() bool { return st.BusyMessage.Get() != "" }
-	toolName := g.Name
-
-	selectedSig := ui.NewSignal(ui.Untrack(func() bool { return st.SelectedTools.Has(toolName) }))
-	ui.Watch(func() bool { return st.SelectedTools.Has(toolName) }, func(has, _ bool) {
-		if selectedSig.Peek() != has {
-			selectedSig.Set(has)
-		}
-	})
-	ui.Watch(selectedSig.Get, func(checked, _ bool) {
-		if checked {
-			st.SelectedTools.Add(toolName)
-		} else {
-			st.SelectedTools.Delete(toolName)
-		}
-	})
-
-	// Tool row inside the main white card; outdated tools get a 4px amber left accent bar
-	rowStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14, 20),
-		s.Gap(10),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(hairlineCol),
-	)
-	if g.Outdated != nil {
-		rowStyle = s.Of(
-			rowStyle,
-			s.BorderWidth(0, 0, 1, 4),
-			s.BorderColor(s.Palette.Warning),
-		)
-	}
-
-	ui.Column().Style(rowStyle).Children(func() {
-		// Card header
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Checkbox(selectedSig, "").Label("选择 " + toolName)
-				toolBadge(toolName)
-				ui.Text(toolName).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-
-				if g.HasActive {
-					ui.Text("当前 " + g.ActiveVersion).Style(pillSuccess, s.FontWeight(s.Bold))
-				} else {
-					ui.Text("未激活").Style(pillMuted)
-				}
-
-				if g.Outdated != nil {
-					ui.Text("可更新 → " + g.Outdated.Latest).Style(pillWarn)
-				}
-
-				if g.HasMissing {
-					ui.Text("缺少安装").Style(pillDanger)
-				}
-			})
-
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				if g.Outdated != nil {
-					latest := g.Outdated.Latest
-					ui.PrimaryButton("升级到 " + latest).Style(compactBtn).Disabled(isBusy).OnClick(func() {
-						st.RunMutation(c, "升级 "+toolName, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
-							return st.Client.Upgrade(ctx, wd, toolName, onLine)
-						})
-					})
-				}
-
-				ui.Button("+ 安装版本").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-					st.InstallTool.Set(toolName)
-					st.InstallVersion.Set("latest")
-					st.InstallOpen.Set(true)
-					st.FetchRemoteVersions(c, toolName)
-				})
-			})
-		})
-
-		if g.ActiveSource != "" {
-			ui.Text("来源: "+ShortPath(g.ActiveSource)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		}
-
-		// Versions list
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			for _, v := range g.Versions {
-				versionRow(st, v)
-			}
-		})
-	})
+func truncateVersion(v string) string {
+	return MiddleTruncatePath(v, 22)
 }
 
-func versionRow(st *State, v mise.ToolVersion) {
-	c := ui.Current()
-	isBusy := func() bool { return st.BusyMessage.Get() != "" }
+func buildVersionMenu(st *State, c *ui.Context, v mise.ToolVersion, includeInstallNew bool) func(*ui.Menu) {
 	spec := v.Tool + "@" + v.Version
 	installPath := v.InstallPath
-
-	moreMenu := func(m *ui.Menu) {
+	toolName := v.Tool
+	return func(m *ui.Menu) {
+		if !v.Installed {
+			m.Item("安装 " + spec).Disabled(st.BusyMessage.Peek() != "").OnClick(func() {
+				st.RunMutation(c, "安装 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
+					return st.Client.Install(ctx, wd, spec, mise.ScopeInstallOnly, onLine)
+				})
+			})
+		} else {
+			m.Item("设为当前项目版本").Disabled(st.BusyMessage.Peek() != "").OnClick(func() {
+				st.RunMutation(c, "项目使用 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
+					return st.Client.Use(ctx, wd, spec, false, onLine)
+				})
+			})
+			m.Item("设为全局默认版本").Disabled(st.BusyMessage.Peek() != "").OnClick(func() {
+				st.RunMutation(c, "全局使用 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
+					return st.Client.Use(ctx, wd, spec, true, onLine)
+				})
+			})
+		}
+		if includeInstallNew {
+			m.Item("安装其他版本…").Disabled(st.BusyMessage.Peek() != "").OnClick(func() {
+				st.InstallTool.Set(toolName)
+				st.InstallVersion.Set("latest")
+				st.InstallOpen.Set(true)
+				st.FetchRemoteVersions(c, toolName)
+			})
+		}
+		m.Separator()
 		m.Item("复制工具名").OnClick(func() {
-			c.WriteClipboard(v.Tool)
-			c.Toast("已复制 " + v.Tool)
+			c.WriteClipboard(toolName)
+			c.Toast("已复制 " + toolName)
 		})
 		m.Item("复制版本规格 (" + spec + ")").OnClick(func() {
 			c.WriteClipboard(spec)
@@ -394,51 +308,177 @@ func versionRow(st *State, v mise.ToolVersion) {
 			})
 		}
 	}
+}
 
-	verWeight := s.Medium
-	if v.Active {
-		verWeight = s.Bold
+func toolRow(st *State, g mise.ToolGroup) {
+	c := ui.Current()
+	isBusy := func() bool { return st.BusyMessage.Get() != "" }
+	toolName := g.Name
+
+	selectedSig := ui.NewSignal(ui.Untrack(func() bool { return st.SelectedTools.Has(toolName) }))
+	ui.Watch(func() bool { return st.SelectedTools.Has(toolName) }, func(has, _ bool) {
+		if selectedSig.Peek() != has {
+			selectedSig.Set(has)
+		}
+	})
+	ui.Watch(selectedSig.Get, func(checked, _ bool) {
+		if checked {
+			st.SelectedTools.Add(toolName)
+		} else {
+			st.SelectedTools.Delete(toolName)
+		}
+	})
+
+	expanded := ui.NewSignal(false)
+
+	var primary mise.ToolVersion
+	if len(g.Versions) > 0 {
+		primary = g.Versions[0]
+	} else {
+		primary = mise.ToolVersion{Tool: toolName, Version: g.ActiveVersion}
+	}
+	rowMenu := buildVersionMenu(st, c, primary, true)
+
+	wrapperStyle := s.Of(
+		s.Width(s.Fill),
+		s.BorderWidth(0, 0, 1, 0),
+		s.BorderColor(hairlineCol),
+	)
+	if g.Outdated != nil {
+		wrapperStyle = s.Of(wrapperStyle, s.BorderWidth(0, 0, 1, 4), s.BorderColor(s.Palette.Warning))
 	}
 
-	ui.Row().Style(subRowStyle).PopoverMenu(moreMenu).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(v.Version).Style(monoText, s.FontWeight(verWeight))
+	ui.Column().Style(wrapperStyle).Children(func() {
+		// Compact ~52px primary row
+		ui.Row().
+			Style(
+				s.Width(s.Fill),
+				s.MinHeight(50),
+				s.Padding(8, 16),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(10),
+				s.Hover(s.Background(s.Palette.SurfaceHover)),
+			).
+			PopoverMenu(rowMenu).
+			Children(func() {
+				// Left: Checkbox + 32x32 Icon + Fixed-width Display Name + Aligned Version + Abnormal/Project badges
+				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Checkbox(selectedSig, "").Label("选择 " + toolName)
+					toolBadge(toolName)
 
-			if v.Active {
-				ui.Text("激活").Style(pillAccent)
-			}
-			if !v.Installed {
-				ui.Text("未安装").Style(pillDanger)
-			}
-			if v.RequestedVersion != "" && v.RequestedVersion != v.Version {
-				ui.Text("请求: " + v.RequestedVersion).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			}
-			if v.Source != nil && v.Source.Path != "" {
-				ui.Text(ShortPath(v.Source.Path)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			}
-		})
+					dispName := toolDisplayName(toolName)
+					nameEl := ui.Text(dispName).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Width(190), s.SingleLine(true))
+					if dispName != toolName {
+						nameEl.Tooltip(toolName)
+					}
 
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			if !v.Installed {
-				ui.PrimaryButton("安装").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-					st.RunMutation(c, "安装 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
-						return st.Client.Install(ctx, wd, spec, mise.ScopeInstallOnly, onLine)
-					})
+					if g.HasActive && g.ActiveVersion != "" {
+						ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(999), s.Background(successFg))
+							ui.Text(truncateVersion(g.ActiveVersion)).
+								Tooltip(g.ActiveVersion).
+								Style(monoText, s.FontWeight(s.Medium))
+						})
+					} else if primary.Version != "" {
+						ui.Text(truncateVersion(primary.Version)).
+							Tooltip(primary.Version).
+							Style(monoText, s.TextColor(s.Palette.TextMuted))
+					}
+
+					// Only show source badge when NOT global config (full path on hover)
+					if g.ActiveSource != "" && !isGlobalSource(g.ActiveSource) {
+						ui.Text("项目").Tooltip("来源: " + ShortPath(g.ActiveSource)).Style(pillAccent)
+					}
+
+					// Abnormal status badges only
+					if g.Outdated != nil {
+						ui.Text("→ " + truncateVersion(g.Outdated.Latest)).Tooltip("可更新至 " + g.Outdated.Latest).Style(pillWarn)
+					}
+					if !g.HasActive {
+						ui.Text("未激活").Style(pillMuted)
+					}
+					if g.HasMissing {
+						ui.Text("缺少安装").Style(pillDanger)
+					}
 				})
-			} else {
-				ui.Button("设为项目").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-					st.RunMutation(c, "项目使用 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
-						return st.Client.Use(ctx, wd, spec, false, onLine)
-					})
+
+				// Right: Upgrade (only if outdated) + Multi-version toggle (only if >1) + "⋯" menu
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					if g.Outdated != nil {
+						ui.PrimaryButton("升级").Style(compactBtn).Disabled(isBusy).Tooltip("升级到 " + g.Outdated.Latest).OnClick(func() {
+							st.RunMutation(c, "升级 "+toolName, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
+								return st.Client.Upgrade(ctx, wd, toolName, onLine)
+							})
+						})
+					} else if !primary.Installed && primary.Version != "" {
+						spec := primary.Tool + "@" + primary.Version
+						ui.PrimaryButton("安装").Style(compactBtn).Disabled(isBusy).OnClick(func() {
+							st.RunMutation(c, "安装 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
+								return st.Client.Install(ctx, wd, spec, mise.ScopeInstallOnly, onLine)
+							})
+						})
+					}
+
+					if len(g.Versions) > 1 {
+						cnt := len(g.Versions)
+						ui.Button(func() string {
+							if expanded.Get() {
+								return fmt.Sprintf("共 %d 个版本 ▴", cnt)
+							}
+							return fmt.Sprintf("共 %d 个版本 ▾", cnt)
+						}).Style(s.Padding(4, 8), s.Radius(8), s.FontSize(11), s.TextColor(s.Palette.TextMuted)).OnClick(func() {
+							expanded.Set(!expanded.Peek())
+						})
+					}
+
+					ui.Button("⋯").Label("更多操作").Tooltip("更多操作（右键行也可打开）").Style(s.Padding(4, 8), s.Radius(8), s.FontSize(13)).PopoverMenuButton(rowMenu)
 				})
-				ui.Button("设为全局").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-					st.RunMutation(c, "全局使用 "+spec, func(ctx context.Context, wd string, onLine func(string)) (string, error) {
-						return st.Client.Use(ctx, wd, spec, true, onLine)
-					})
+			})
+
+		// Collapsible compact version sub-rows for multi-version tools
+		if len(g.Versions) > 1 {
+			ui.Show(expanded, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 16, 10, 68), s.Gap(4)).Children(func() {
+					for _, v := range g.Versions {
+						ver := v
+						vMenu := buildVersionMenu(st, c, ver, false)
+						ui.Row().
+							Style(
+								s.Width(s.Fill),
+								s.Padding(5, 10),
+								s.Radius(8),
+								s.Background(cardSubtleBg),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(8),
+							).
+							PopoverMenu(vMenu).
+							Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+									if ver.Active {
+										ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(successFg))
+									} else {
+										ui.Box().Style(s.Width(6), s.Height(6))
+									}
+									weight := s.Regular
+									if ver.Active {
+										weight = s.Semibold
+									}
+									ui.Text(truncateVersion(ver.Version)).Tooltip(ver.Version).Style(monoText, s.FontWeight(weight))
+									if !ver.Installed {
+										ui.Text("未安装").Style(pillDanger)
+									}
+									if ver.Source != nil && ver.Source.Path != "" && !isGlobalSource(ver.Source.Path) {
+										ui.Text("项目").Tooltip("来源: " + ShortPath(ver.Source.Path)).Style(pillAccent)
+									}
+								})
+								ui.Button("⋯").Label("版本操作").Style(s.Padding(2, 7), s.Radius(6), s.FontSize(12)).PopoverMenuButton(vMenu)
+							})
+					}
 				})
-			}
-			ui.Button("⋯").Label("更多操作").Tooltip("更多操作（右键行也可打开）").Style(s.Padding(4, 8), s.FontSize(13)).PopoverMenuButton(moreMenu)
-		})
+			})
+		}
 	})
 }
 

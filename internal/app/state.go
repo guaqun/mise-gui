@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"misegui/internal/mise"
+	"misegui/internal/proxy"
 )
 
 const (
@@ -26,6 +27,7 @@ const (
 	PageConfig   = "config"
 	PageEnv      = "env"
 	PageDoctor   = "doctor"
+	PagePython   = "python"
 	PageSettings = "settings"
 )
 
@@ -159,6 +161,13 @@ type State struct {
 	SelfUpdateChecking      *ui.Signal[bool]
 	SelfUpdateAuto          *ui.Signal[bool]
 	CheckUpdateOnLaunch     *ui.Signal[bool]
+	ProxyMode               *ui.Signal[int] // 0=system, 1=manual, 2=direct
+	ProxyURL                *ui.Signal[string]
+	ProxyNoProxy            *ui.Signal[string]
+	ProxyResolved           *ui.Signal[proxy.Resolved]
+	ProxyErr                *ui.Signal[string]
+	ProxyTesting            *ui.Signal[bool]
+	ProxyTestResult         *ui.Signal[string]
 	SettingsLoading         *ui.Signal[bool]
 	SettingsLoaded          *ui.Signal[bool]
 	SettingsErr             *ui.Signal[string]
@@ -175,6 +184,9 @@ type State struct {
 	LogOpen   *ui.Signal[bool]
 	Logs      *ui.Signal[[]LogEntry]
 	nextLogID int
+
+	// Python / uv environment state (kept in python_state.go to keep State lean)
+	Python *PythonState
 
 	// Config file mtime snapshot for external change detection
 	watchMu       sync.Mutex
@@ -221,7 +233,7 @@ func NewState() *State {
 
 	startPage := PageTools
 	switch ps.LastPage {
-	case PageTools, PageConfig, PageEnv, PageDoctor, PageSettings:
+	case PageTools, PageConfig, PageEnv, PageDoctor, PagePython, PageSettings:
 		startPage = ps.LastPage
 	}
 
@@ -232,6 +244,27 @@ func NewState() *State {
 	case "dark":
 		themeIdx = 2
 	}
+
+	proxyIdx := 0
+	pMode := proxy.ModeSystem
+	switch proxy.Mode(ps.ProxyMode) {
+	case proxy.ModeManual:
+		proxyIdx = 1
+		pMode = proxy.ModeManual
+	case proxy.ModeDirect:
+		proxyIdx = 2
+		pMode = proxy.ModeDirect
+	}
+	noProxy := strings.TrimSpace(ps.ProxyNoProxy)
+	if noProxy == "" {
+		noProxy = proxy.DefaultNoProxy
+	}
+	initProxyCfg := proxy.Config{
+		Mode:      pMode,
+		ManualURL: strings.TrimSpace(ps.ProxyURL),
+		NoProxy:   noProxy,
+	}
+	proxy.SetCurrent(initProxyCfg)
 
 	pal := command.NewState()
 	pal.Label = "命令面板"
@@ -301,6 +334,13 @@ func NewState() *State {
 		SelfUpdateChecking:      ui.NewSignal(false),
 		SelfUpdateAuto:          ui.NewSignal(false),
 		CheckUpdateOnLaunch:     ui.NewSignal(ps.CheckUpdateOnLaunch),
+		ProxyMode:               ui.NewSignal(proxyIdx),
+		ProxyURL:                ui.NewSignal(initProxyCfg.ManualURL),
+		ProxyNoProxy:            ui.NewSignal(initProxyCfg.NoProxy),
+		ProxyResolved:           ui.NewSignalFunc(proxy.Resolved{SourceDesc: "检测中…"}, nil),
+		ProxyErr:                ui.NewSignal(""),
+		ProxyTesting:            ui.NewSignal(false),
+		ProxyTestResult:         ui.NewSignal(""),
 		SettingsLoading:         ui.NewSignal(false),
 		SettingsLoaded:          ui.NewSignal(false),
 		SettingsErr:             ui.NewSignal(""),
@@ -314,6 +354,7 @@ func NewState() *State {
 		PendingSelfUpdateAuto:   ui.NewSignal(false),
 		LogOpen:               ui.NewSignal(false),
 		Logs:                  ui.NewSignalFunc([]LogEntry(nil), nil),
+		Python:                NewPythonState(ps.PythonScanRoots, workDir),
 		watchedMtimes:         map[string]int64{},
 	}
 
@@ -453,9 +494,13 @@ func (st *State) SetWorkDir(c *ui.Context, dir string) {
 		st.EditorState.SetDiagnostics(st.EditorBuf.Version(), nil)
 		st.EditorState.Refresh()
 		st.DoctorLoaded.Set(false)
+		st.Python.ResetProjectView()
 		st.RefreshAll(c)
 		if st.Page.Peek() == PageDoctor {
 			st.RunDoctor(c)
+		}
+		if st.Page.Peek() == PagePython {
+			st.Python.LoadProject(c, st)
 		}
 	})
 }
@@ -507,12 +552,17 @@ func (st *State) PersistNow() {
 	hasPos := st.hasWinBounds
 	st.winBoundsMu.Unlock()
 
+	pModeStr := string(proxyModeFromIndex(st.ProxyMode.Peek()))
 	savePersistedState(PersistedState{
 		WorkDir:             st.WorkDir.Peek(),
 		RecentDirs:          slices.Clone(st.RecentDirs.Peek()),
+		PythonScanRoots:     slices.Clone(st.Python.ScanRoots.Peek()),
 		LastPage:            st.Page.Peek(),
 		ThemeMode:           themeStr,
 		CheckUpdateOnLaunch: st.CheckUpdateOnLaunch.Peek(),
+		ProxyMode:           pModeStr,
+		ProxyURL:            strings.TrimSpace(st.ProxyURL.Peek()),
+		ProxyNoProxy:        strings.TrimSpace(st.ProxyNoProxy.Peek()),
 		WindowWidth:         b.Width,
 		WindowHeight:        b.Height,
 		WindowX:             b.X,
@@ -559,6 +609,8 @@ func NotificationTargetPage(id string) string {
 		return PageConfig
 	case "misegui:mutation:doctor":
 		return PageDoctor
+	case "misegui:mutation:python":
+		return PagePython
 	case "misegui:mutation:tools":
 		return PageTools
 	default:
@@ -907,6 +959,112 @@ func (st *State) LoadSettings(c *ui.Context) {
 			st.GoBinPath.Set(pathStatus)
 			st.MigrableGoTools.Set(tools)
 			st.SettingsLoaded.Set(true)
+			st.RefreshProxyPreview(c)
+		})
+	}()
+}
+
+func proxyModeFromIndex(idx int) proxy.Mode {
+	switch idx {
+	case 1:
+		return proxy.ModeManual
+	case 2:
+		return proxy.ModeDirect
+	default:
+		return proxy.ModeSystem
+	}
+}
+
+func (st *State) currentProxyConfig() proxy.Config {
+	noProxy := strings.TrimSpace(st.ProxyNoProxy.Peek())
+	if noProxy == "" {
+		noProxy = proxy.DefaultNoProxy
+	}
+	return proxy.Config{
+		Mode:      proxyModeFromIndex(st.ProxyMode.Peek()),
+		ManualURL: strings.TrimSpace(st.ProxyURL.Peek()),
+		NoProxy:   noProxy,
+	}
+}
+
+// RefreshProxyPreview re-reads macOS system proxy and updates ProxyResolved for display.
+func (st *State) RefreshProxyPreview(c *ui.Context) {
+	cfg := st.currentProxyConfig()
+	go func() {
+		var sys proxy.SystemProxy
+		if cfg.Mode == proxy.ModeSystem {
+			sys = proxy.ReadSystemProxy()
+		}
+		res := proxy.Resolve(cfg, sys, os.Environ())
+		c.Post(func() {
+			st.ProxyResolved.Set(res)
+		})
+	}()
+}
+
+// ApplyProxyMode handles switching between System / Manual / Direct modes.
+func (st *State) ApplyProxyMode(c *ui.Context, modeIdx int) {
+	st.ProxyErr.Set("")
+	st.ProxyTestResult.Set("")
+	mode := proxyModeFromIndex(modeIdx)
+	if mode == proxy.ModeManual {
+		raw := strings.TrimSpace(st.ProxyURL.Peek())
+		if raw != "" {
+			if err := proxy.ValidateManualURL(raw); err != nil {
+				st.ProxyErr.Set(err.Error())
+			}
+		}
+	}
+	// Always sync active proxy config so runtime matches the UI mode (invalid manual resolves to direct).
+	proxy.SetCurrent(st.currentProxyConfig())
+	go st.PersistNow()
+	st.RefreshProxyPreview(c)
+}
+
+// SaveManualProxy validates and persists manual proxy URL and NO_PROXY.
+func (st *State) SaveManualProxy(c *ui.Context) {
+	raw := strings.TrimSpace(st.ProxyURL.Peek())
+	if err := proxy.ValidateManualURL(raw); err != nil {
+		st.ProxyErr.Set(err.Error())
+		return
+	}
+	st.ProxyErr.Set("")
+	st.ProxyTestResult.Set("")
+	proxy.SetCurrent(st.currentProxyConfig())
+	go st.PersistNow()
+	st.RefreshProxyPreview(c)
+	c.Toast("已保存代理配置: " + proxy.Redact(raw))
+}
+
+// TestProxyConnection tests connectivity to https://github.com using the active resolved proxy.
+func (st *State) TestProxyConnection(c *ui.Context) {
+	if st.ProxyTesting.Peek() {
+		return
+	}
+	cfg := st.currentProxyConfig()
+	if cfg.Mode == proxy.ModeManual {
+		if err := proxy.ValidateManualURL(cfg.ManualURL); err != nil {
+			st.ProxyErr.Set(err.Error())
+			return
+		}
+	}
+	st.ProxyTesting.Set(true)
+	st.ProxyTestResult.Set("正在测试连接…")
+	go func() {
+		var sys proxy.SystemProxy
+		if cfg.Mode == proxy.ModeSystem {
+			sys = proxy.ReadSystemProxy()
+		}
+		res := proxy.Resolve(cfg, sys, os.Environ())
+		elapsed, note, err := proxy.TestConnection(context.Background(), res)
+		c.Post(func() {
+			st.ProxyTesting.Set(false)
+			st.ProxyResolved.Set(res)
+			if err != nil {
+				st.ProxyTestResult.Set(fmt.Sprintf("连接失败 (%dms): %s", elapsed.Milliseconds(), err.Error()))
+				return
+			}
+			st.ProxyTestResult.Set(fmt.Sprintf("连接成功 (%dms) · %s", elapsed.Milliseconds(), note))
 		})
 	}()
 }
@@ -1132,20 +1290,38 @@ func (st *State) FetchRemoteVersions(c *ui.Context, tool string) {
 	}()
 }
 
-// RunMutation executes a modifying mise command asynchronously with streaming output and cancellation.
+// RunMutation executes a modifying mise command with default 5-minute timeout and RefreshAll callback.
 func (st *State) RunMutation(c *ui.Context, label string, fn func(ctx context.Context, workDir string, onLine func(string)) (string, error)) {
+	st.RunMutationEx(c, label, label, 5*time.Minute, func() { st.RefreshAll(c) }, fn)
+}
+
+// RunMutationEx executes a modifying CLI command asynchronously with streaming output, elapsed timer,
+// cancellation, real command logging, custom timeout, and custom post-success refresh callback.
+func (st *State) RunMutationEx(
+	c *ui.Context,
+	label, command string,
+	timeout time.Duration,
+	refresh func(),
+	fn func(ctx context.Context, workDir string, onLine func(string)) (string, error),
+) {
 	if st.BusyMessage.Peek() != "" {
 		c.Toast("已有任务正在执行，请稍候或先取消当前任务")
 		return
 	}
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	if strings.TrimSpace(command) == "" {
+		command = label
+	}
 	workDir := st.WorkDir.Peek()
 	notifID := "misegui:mutation:" + st.Page.Peek()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	st.mutationCancel = cancel
 	st.BusyMessage.Set(label)
 	st.BusyElapsedSec.Set(0)
 	st.LiveOutput.Set("")
-	logID := st.startLiveLog(label)
+	logID := st.startLiveLog(command)
 
 	// Elapsed time ticker while mutation is running
 	stopTimer := make(chan struct{})
@@ -1227,7 +1403,9 @@ func (st *State) RunMutation(c *ui.Context, label string, fn func(ctx context.Co
 			st.updateLiveLog(logID, out, false, false)
 			c.Toast(label + " 完成")
 			st.sendNotification(notifID, "mise GUI · 执行完成", label)
-			st.RefreshAll(c)
+			if refresh != nil {
+				refresh()
+			}
 		})
 	}()
 }

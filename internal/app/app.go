@@ -37,6 +37,7 @@ func View(st *State) func() {
 		ui.Shortcut(ui.Cmd, ui.Key2, func() { st.Page.Set(PageConfig) })
 		ui.Shortcut(ui.Cmd, ui.Key3, func() { st.Page.Set(PageEnv) })
 		ui.Shortcut(ui.Cmd, ui.Key4, func() { st.Page.Set(PageDoctor) })
+		ui.Shortcut(ui.Cmd, ui.Key5, func() { st.Page.Set(PagePython) })
 		ui.Shortcut(ui.Cmd, ui.KeyComma, func() { st.Page.Set(PageSettings) })
 		ui.Shortcut(ui.Cmd, ui.KeyK, func() { st.CommandPalette.Open.Set(true) })
 		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
@@ -45,12 +46,21 @@ func View(st *State) func() {
 				st.ToolsSearchRef.Focus()
 			case PageEnv:
 				st.EnvSearchRef.Focus()
+			case PagePython:
+				if st.Python.SubTab.Peek() == 1 {
+					st.Python.ScanSearchRef.Focus()
+				} else {
+					st.Python.PkgSearchRef.Focus()
+				}
 			}
 		})
 		ui.Shortcut(ui.Cmd, ui.KeyR, func() {
 			st.RefreshAll(c)
 			if st.Page.Peek() == PageDoctor {
 				st.RunDoctor(c)
+			}
+			if st.Page.Peek() == PagePython {
+				st.Python.LoadProject(c, st)
 			}
 			if st.Page.Peek() == PageSettings {
 				st.LoadSettings(c)
@@ -96,6 +106,8 @@ func View(st *State) func() {
 								envView(st)
 							case PageDoctor:
 								doctorView(st)
+							case PagePython:
+								pythonView(st)
 							case PageSettings:
 								settingsView(st)
 							default:
@@ -120,6 +132,7 @@ func View(st *State) func() {
 		goSingleOverwriteConfirmDialog(st)
 		selfUpdateConfirmDialog(st)
 		selfUpdateAutoConfirmDialog(st)
+		pythonConfirmDialogs(st)
 		activityLogDialog(st)
 	}
 }
@@ -136,7 +149,9 @@ func appCommandPalette(st *State) {
 			{ID: "page:config", Title: "切换到：配置 mise.toml", Keywords: "config toml peizhi", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key2}},
 			{ID: "page:env", Title: "切换到：环境变量", Keywords: "env environment huanjing", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key3}},
 			{ID: "page:doctor", Title: "切换到：健康检查 (mise doctor)", Keywords: "doctor health jiankang", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key4}},
+			{ID: "page:python", Title: "切换到：Python 环境 (uv / .venv)", Keywords: "python uv venv pip lock", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key5}},
 			{ID: "page:settings", Title: "切换到：设置 (GOBIN / mise settings)", Keywords: "settings preferences gobin go shezhi", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.KeyComma}},
+			{ID: "action:scan-python", Title: "扫描所有 Python 项目 (.venv 健康总览)", Keywords: "python uv scan venv"},
 			{ID: "action:install", Title: "安装新工具或版本…", Keywords: "install add anzhuang"},
 			{ID: "action:upgrade-all", Title: fmt.Sprintf("升级全部可更新工具 (%d)", outdated), Keywords: "upgrade update shengji", Disabled: outdated == 0 || st.BusyMessage.Get() != ""},
 			{ID: "action:choose-dir", Title: "切换项目目录…", Keywords: "folder directory open mulu"},
@@ -168,8 +183,14 @@ func appCommandPalette(st *State) {
 			st.Page.Set(PageEnv)
 		case id == "page:doctor":
 			st.Page.Set(PageDoctor)
+		case id == "page:python":
+			st.Page.Set(PagePython)
 		case id == "page:settings":
 			st.Page.Set(PageSettings)
+		case id == "action:scan-python":
+			st.Page.Set(PagePython)
+			st.Python.SubTab.Set(1)
+			st.Python.StartScan(c)
 		case id == "action:install":
 			st.Page.Set(PageTools)
 			st.InstallTool.Set("")
@@ -423,10 +444,12 @@ func sidebarPanel(st *State) {
 					return base
 				}).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true))
 
-				// Show full path (middle-truncated when long) so it doesn't duplicate the header's "~"
+				// Show ~/ shortened path (middle-truncated when long) so screenshots never expose local username
 				ui.Text(func() string {
-					return MiddleTruncatePath(st.WorkDir.Get(), 26)
-				}).Tooltip(st.WorkDir).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					return MiddleTruncatePath(ShortPath(st.WorkDir.Get()), 26)
+				}).Tooltip(func() string {
+					return ShortPath(st.WorkDir.Get())
+				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 
 				ui.Button("切换目录 ▾").
 					Tooltip("切换最近目录或选择其他文件夹（也支持从 Finder 拖入）").
@@ -472,6 +495,16 @@ func sidebarPanel(st *State) {
 					}).Style(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
 				})
 			})
+
+			sidebarNavItem(st, PagePython, "Py", navAmber, "Python 环境", "Python 环境 (⌘5)", func() {
+				ui.Show(func() bool {
+					return st.Python.IssueBadgeCnt.Get() > 0
+				}, func() {
+					ui.Badge(func() string {
+						return fmt.Sprint(st.Python.IssueBadgeCnt.Get())
+					}).Style(pillWarn)
+				})
+			})
 		})
 
 		// Bottom fixed footer: Appearance + Settings + mise version
@@ -509,6 +542,8 @@ func headerBar(st *State) {
 					return "环境变量"
 				case PageDoctor:
 					return "健康检查"
+				case PagePython:
+					return "Python 环境"
 				case PageSettings:
 					return "设置"
 				default:
@@ -542,6 +577,9 @@ func headerBar(st *State) {
 				st.RefreshAll(c)
 				if st.Page.Peek() == PageDoctor {
 					st.RunDoctor(c)
+				}
+				if st.Page.Peek() == PagePython {
+					st.Python.LoadProject(c, st)
 				}
 				if st.Page.Peek() == PageSettings {
 					st.LoadSettings(c)
@@ -590,7 +628,6 @@ func bottomStatusBar(st *State) {
 					st.CancelMutation(c)
 				})
 			})
-			ui.Text(st.Client.Binary).Style(mutedText, s.SingleLine(true))
 		})
 	})
 }

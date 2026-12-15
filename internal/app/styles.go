@@ -33,6 +33,7 @@ var (
 	navPurple = s.Hex("#7c3aed")
 	navCyan   = s.Hex("#0891b2")
 	navGreen  = s.Hex("#16a34a")
+	navAmber  = s.Hex("#d97706")
 	navSlate  = s.Hex("#475569")
 
 	// Layout containers
@@ -82,7 +83,7 @@ var (
 	// Floating white / elevated cards
 	cardStyle = s.Of(
 		s.Width(s.Fill),
-		s.Padding(18, 20),
+		s.Padding(16),
 		s.Gap(12),
 		s.Radius(14),
 		s.Background(cardBg),
@@ -159,7 +160,7 @@ var (
 	)
 
 	cardTitle = s.Of(
-		s.FontSize(15),
+		s.FontSize(14),
 		s.FontWeight(s.Semibold),
 		s.TextColor(s.Palette.Text),
 	)

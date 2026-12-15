@@ -187,6 +187,64 @@ func (c *Client) SetGoSetGobin(ctx context.Context, workDir string, independentD
 	return c.RunStream(ctx, workDir, onLine, args...)
 }
 
+// UVVenvAutoSetting represents the state of `python.uv_venv_auto` in the current project.
+type UVVenvAutoSetting struct {
+	// Effective is the raw value (e.g. "false", "source", "create|source", "true").
+	Effective string
+	// Enabled reports whether auto-activation is active (not empty / "false").
+	Enabled bool
+	// Explicit reports whether `python.uv_venv_auto` is explicitly set in mise config.
+	Explicit bool
+}
+
+// ParseUVVenvAuto interprets `mise settings get python.uv_venv_auto` output.
+func ParseUVVenvAuto(rawOut string, cmdErr error, explicit bool) UVVenvAutoSetting {
+	trimmed := strings.TrimSpace(rawOut)
+	if trimmed != "" {
+		lines := strings.Split(trimmed, "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			l := strings.TrimSpace(lines[i])
+			if l != "" && !strings.HasPrefix(l, "[WARN]") {
+				trimmed = l
+				break
+			}
+		}
+	}
+	if cmdErr != nil || trimmed == "" || strings.EqualFold(trimmed, "null") || strings.EqualFold(trimmed, "none") {
+		return UVVenvAutoSetting{Effective: "false", Enabled: false, Explicit: false}
+	}
+	low := strings.ToLower(trimmed)
+	enabled := low != "false" && low != "0" && low != "no"
+	return UVVenvAutoSetting{
+		Effective: trimmed,
+		Enabled:   enabled,
+		Explicit:  explicit,
+	}
+}
+
+// GetUVVenvAuto reads `python.uv_venv_auto` in workDir and checks whether it is explicitly configured.
+func (c *Client) GetUVVenvAuto(ctx context.Context, workDir string) (UVVenvAutoSetting, error) {
+	out, _, err := c.Run(ctx, workDir, "settings", "get", "python.uv_venv_auto")
+	if errors.Is(err, context.Canceled) {
+		return UVVenvAutoSetting{}, context.Canceled
+	}
+	explicit := false
+	if lsOut, _, lsErr := c.Run(ctx, workDir, "settings", "ls", "--json"); lsErr == nil {
+		explicit = hasExplicitSetting(lsOut, "python", "uv_venv_auto")
+	}
+	return ParseUVVenvAuto(out, err, explicit), nil
+}
+
+// UVVenvAutoLocalArgs returns the exact mise CLI args to enable python.uv_venv_auto in project-local mise.toml.
+func UVVenvAutoLocalArgs() []string {
+	return []string{"settings", "set", "--local", "python.uv_venv_auto", "create|source"}
+}
+
+// SetUVVenvAutoLocal writes `python.uv_venv_auto = "create|source"` to the project-local mise.toml (--local).
+func (c *Client) SetUVVenvAutoLocal(ctx context.Context, workDir string, onLine func(string)) (string, error) {
+	return c.RunStream(ctx, workDir, onLine, UVVenvAutoLocalArgs()...)
+}
+
 // DefaultGoBinDir returns ~/go/bin (or $GOPATH/bin if GOPATH is explicitly set).
 func DefaultGoBinDir() string {
 	if gp := strings.TrimSpace(os.Getenv("GOPATH")); gp != "" {

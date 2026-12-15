@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"misegui/internal/mise"
+	"misegui/internal/uv"
 )
 
 func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
@@ -60,6 +61,23 @@ func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 		Method:     mise.InstallHomebrew,
 	})
 	st.SettingsLoaded.Set(true)
+	st.Python.UVAvailable.Set(true)
+	st.Python.UVVersion.Set("uv 0.6.10")
+	st.Python.UVBinary.Set("/opt/homebrew/bin/uv")
+	st.Python.Project.Set(uv.ProjectInfo{
+		Dir:  "/tmp/demo-py",
+		Name: "demo-py",
+		Type: uv.TypeUV,
+		Venv: uv.VenvInfo{
+			Path:          "/tmp/demo-py/.venv",
+			Status:        uv.VenvHealthy,
+			PythonVersion: "3.12.8",
+			PythonPath:    "/tmp/demo-py/.venv/bin/python",
+		},
+	})
+	st.Python.Packages.Set([]uv.Package{{Name: "fastapi", Version: "0.115.0"}})
+	st.Python.PackagesLoaded.Set(true)
+	st.Python.Loaded.Set(true)
 
 	// Build view without auto-running host mise commands.
 	view := func() {
@@ -76,6 +94,8 @@ func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 							envView(st)
 						case PageDoctor:
 							doctorView(st)
+						case PagePython:
+							pythonView(st)
 						case PageSettings:
 							settingsView(st)
 						default:
@@ -96,6 +116,7 @@ func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 		goSingleOverwriteConfirmDialog(st)
 		selfUpdateConfirmDialog(st)
 		selfUpdateAutoConfirmDialog(st)
+		pythonConfirmDialogs(st)
 		appCommandPalette(st)
 		activityLogDialog(st)
 	}
@@ -169,6 +190,14 @@ func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 		t.Fatalf("expected settings view to render mise self-update section, texts: %q", tt.Texts())
 	}
 
+	// Switch to Python page and verify workspace detail renders
+	if err := tt.Click("Python 环境"); err != nil {
+		t.Fatalf("click python sidebar item: %v", err)
+	}
+	if !tt.HasText("demo-py") || !tt.HasText("fastapi") || !tt.HasText("同步依赖 (uv sync)") {
+		t.Fatalf("expected python view to render uv project details, texts: %q", tt.Texts())
+	}
+
 	// Check for untracked signal reads
 	if untracked := tt.Untracked(); len(untracked) > 0 {
 		t.Fatalf("found untracked signal reads: %v", untracked)
@@ -181,6 +210,9 @@ func TestNotificationTargetPage(t *testing.T) {
 	}
 	if got := NotificationTargetPage("misegui:mutation:settings"); got != PageSettings {
 		t.Errorf("settings notif = %q, want %q", got, PageSettings)
+	}
+	if got := NotificationTargetPage("misegui:mutation:python"); got != PagePython {
+		t.Errorf("python notif = %q, want %q", got, PagePython)
 	}
 	if got := NotificationTargetPage("unknown"); got != "" {
 		t.Errorf("unknown notif = %q, want empty", got)
@@ -223,5 +255,59 @@ func TestMiddleTruncatePath(t *testing.T) {
 	got := MiddleTruncatePath(long, 26)
 	if len([]rune(got)) != 26 || got[0] != '/' {
 		t.Errorf("MiddleTruncatePath(%q, 26) = %q (len %d)", long, got, len([]rune(got)))
+	}
+}
+
+func TestToolIconNormalizationAndEmbed(t *testing.T) {
+	iconCases := map[string]string{
+		"go":                           "go",
+		"golang":                       "go",
+		"nodejs":                       "node",
+		"cargo":                        "rust",
+		"kubernetes":                   "kubectl",
+		"npm:@gltf-transform/cli":      "gltf-transform",
+		"npm:@tauri-apps/cli":          "tauri",
+		"npm:@tauri-apps/cli@2.0.0":    "tauri",
+		"npm:pm2":                      "pm2",
+		"github:cli/cli":               "cli",
+		"go:golang.org/x/tools/gopls":  "gopls",
+		"typescript@5":                 "typescript",
+		"uv@0.6":                       "uv",
+	}
+	for in, want := range iconCases {
+		if got := normalizeToolIconKey(in); got != want {
+			t.Errorf("normalizeToolIconKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	displayCases := map[string]string{
+		"npm:@gltf-transform/cli":     "gltf-transform",
+		"npm:@tauri-apps/cli":         "tauri",
+		"npm:pm2":                     "pm2",
+		"npm:http-server":             "http-server",
+		"github:cli/cli":              "cli",
+		"go:golang.org/x/tools/gopls": "gopls",
+		"node":                        "node",
+	}
+	for in, want := range displayCases {
+		if got := toolDisplayName(in); got != want {
+			t.Errorf("toolDisplayName(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	if got := toolMonogram("npm:@gltf-transform/cli"); got != "GL" {
+		t.Errorf("toolMonogram(gltf-transform) = %q, want GL", got)
+	}
+	if got := toolMonogram("npm:http-server"); got != "HT" {
+		t.Errorf("toolMonogram(http-server) = %q, want HT", got)
+	}
+
+	for _, key := range []string{"go", "uv", "npm:@tauri-apps/cli"} {
+		if bmp := loadToolBitmap(key); bmp == nil {
+			t.Errorf("expected embedded bitmap for %q to load", key)
+		}
+	}
+	if bmp := loadToolBitmap("nonexistent-tool-xyz"); bmp != nil {
+		t.Errorf("expected nil bitmap for unknown tool")
 	}
 }
