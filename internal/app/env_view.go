@@ -24,6 +24,7 @@ func envDiffStatus(key, val string) string {
 
 func envView(st *State) {
 	c := ui.Current()
+	ui.OnCleanup(func() { st.ShowSecrets.Set(false) })
 
 	filtered := ui.NewMemoFunc(func() []mise.EnvVar {
 		all := st.EnvVars.Get()
@@ -60,39 +61,30 @@ func envView(st *State) {
 			errorBanner(st, st.EnvErr)
 		})
 
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
-			// Filter bar
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Gap(12),
-			).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.SearchField(st.EnvQuery).
-						Placeholder("搜索变量名、值或来源… (⌘F)").
-						Label("搜索环境变量").
-						Style(s.Width(220)).
-						Ref(&st.EnvSearchRef)
+		ui.Row().Style(toolbar).Children(func() {
+			ui.Segmented(st.EnvFilter, "全部", "配置", "工具", "与系统不同").Label("过滤来源")
+			ui.Switch(st.ShowSecrets, "显示敏感值")
+			ui.SearchField(st.EnvQuery).Placeholder("搜索变量、值或来源").Label("搜索环境变量").
+				Style(s.Width(228), s.Height(32), s.Radius(8), s.Background(cardBg), s.MinWidth(132)).Ref(&st.EnvSearchRef)
+		})
 
-					ui.Segmented(st.EnvFilter, "全部", "配置文件", "工具提供", "与系统不同").Label("过滤来源")
-				})
-
-				ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-					ui.Switch(st.ShowSecrets, "显示敏感值")
-					ui.Badge(func() string {
-						return fmt.Sprintf("%d 项", len(filtered.Get()))
-					})
-				})
-			})
-
+		scroll := ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(0, 24, 24, 24), s.Gap(12))
+		ui.Watch(st.EnvQuery.Get, func(_, _ string) { scroll.ScrollTo(0, 0) })
+		ui.Watch(st.EnvFilter.Get, func(_, _ int) { scroll.ScrollTo(0, 0) })
+		scroll.Children(func() {
 			// Grouped env cards: Added / Changed / Same
 			ui.Dynamic(func() {
 				list := filtered.Get()
 				if len(list) == 0 {
 					ui.Column().Style(cardStyle, s.Padding(44, 24), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text("没有匹配的环境变量").Style(cardTitle)
-						ui.Text("当前目录由 mise 注入的环境变量会按差异分组显示在这里。").Style(mutedText)
+						if st.EnvQuery.Get() != "" || st.EnvFilter.Get() != 0 {
+							ui.Text("没有匹配的环境变量").Style(cardTitle)
+							ui.Button("清除筛选").OnClick(func() { st.EnvQuery.Set(""); st.EnvFilter.Set(0) })
+						} else if st.Loading.Get() {
+							ui.Spinner().Label("正在加载环境变量")
+						} else if st.EnvErr.Get() == "" {
+							ui.Text("当前目录没有由 mise 注入的环境变量").Style(mutedText)
+						}
 					})
 					return
 				}
@@ -172,25 +164,41 @@ func envRow(st *State, c *ui.Context, v mise.EnvVar) {
 		})
 
 		if isPath {
-			// Split PATH into per-segment lines and highlight mise segments
-			segs := strings.Split(v.Value, string(os.PathListSeparator))
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				for _, seg := range segs {
-					seg = strings.TrimSpace(seg)
-					if seg == "" {
-						continue
-					}
-					low := strings.ToLower(seg)
-					isMiseSeg := strings.Contains(low, "/mise/") || strings.Contains(low, `\mise\`) || strings.HasSuffix(low, "shims")
-					if isMiseSeg {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(3, 8), s.Radius(6), s.Background(accentBg), s.Align(s.Center), s.Gap(6)).Children(func() {
-							ui.Text("mise").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(accentFg))
-							ui.Text(ShortPath(seg)).Style(monoText, s.TextColor(accentFg), s.SingleLine(true))
-						})
-					} else {
-						ui.Text(ShortPath(seg)).Style(monoText, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-					}
+			var segs []string
+			for _, seg := range strings.Split(v.Value, string(os.PathListSeparator)) {
+				if seg = strings.TrimSpace(seg); seg != "" {
+					segs = append(segs, seg)
 				}
+			}
+			query := strings.ToLower(strings.TrimSpace(st.EnvQuery.Peek()))
+			expanded := ui.NewSignal(query != "" && strings.Contains(strings.ToLower(v.Value), query))
+			if len(segs) > 3 {
+				ui.Button(func() string {
+					if expanded.Get() {
+						return "收起路径  ▴"
+					}
+					return fmt.Sprintf("显示全部 %d 条路径  ▾", len(segs))
+				}).Style(compactBtn).OnClick(func() { expanded.Set(!expanded.Peek()) })
+			}
+			ui.Dynamic(func() {
+				shown := segs
+				if !expanded.Get() && len(segs) > 3 {
+					shown = segs[:3]
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					for _, seg := range shown {
+						low := strings.ToLower(seg)
+						isMiseSeg := strings.Contains(low, "/mise/") || strings.Contains(low, `\mise\`) || strings.HasSuffix(low, "shims")
+						if isMiseSeg {
+							ui.Row().Style(s.Width(s.Fill), s.Padding(3, 8), s.Radius(6), s.Background(accentBg), s.Align(s.Center), s.Gap(6)).Children(func() {
+								ui.Text("mise").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(accentFg))
+								ui.Text(ShortPath(seg)).Tooltip(seg).Style(monoText, s.TextColor(accentFg), s.SingleLine(true))
+							})
+						} else {
+							ui.Text(ShortPath(seg)).Tooltip(seg).Style(monoText, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						}
+					}
+				})
 			})
 		} else {
 			ui.Text(func() string {

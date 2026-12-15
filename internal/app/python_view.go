@@ -55,7 +55,12 @@ func pythonView(st *State) {
 				if tab == 1 {
 					pythonScanView(st)
 				} else {
-					pythonDetailView(st)
+					ui.Show(ps.Loaded, func() { pythonDetailView(st) }, func() {
+						ui.Row().Style(toolbar, s.Justify(s.Center)).Children(func() {
+							ui.Spinner().Label("读取 Python 环境")
+							ui.Text("正在读取当前项目…").Style(mutedText)
+						})
+					})
 				}
 			})
 		})
@@ -101,6 +106,7 @@ func pythonDetailView(st *State) {
 				ui.Text(ps.MissingPyHint).Style(s.FontSize(12), s.TextColor(warnFg), s.Grow(1))
 				ui.PrimaryButton("前往工具页安装 Python").Style(compactBtn).OnClick(func() {
 					st.Page.Set(PageTools)
+					st.openInstall(c, "python")
 				})
 			})
 		})
@@ -108,7 +114,7 @@ func pythonDetailView(st *State) {
 		// If uv is not installed, show clean empty state with mise install button (never curl!)
 		ui.Show(func() bool { return !ps.UVAvailable.Get() }, func() {
 			ui.Column().Style(cardStyle, s.Padding(40, 24), s.Align(s.Center), s.Gap(12)).Children(func() {
-				ui.Text("🐍").Style(s.FontSize(34))
+				toolBadge("python")
 				ui.Text("未检测到 uv").Style(s.FontSize(17), s.FontWeight(s.Semibold))
 				ui.Text("uv 用于管理 Python 项目的 .venv 与依赖锁定（Python 版本本身仍由 mise 统一管理）。").Style(mutedText)
 				ui.PrimaryButton("用 mise 安装 uv (mise use -g uv@latest)").Disabled(isBusy).OnClick(func() {
@@ -124,7 +130,7 @@ func pythonDetailView(st *State) {
 				// Non-Python project empty state
 				if proj.Type == uv.TypeNone {
 					ui.Column().Style(cardStyle, s.Padding(44, 24), s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.Text("🐍").Style(s.FontSize(34))
+						toolBadge("python")
 						ui.Text("当前目录不是 Python 项目").Style(s.FontSize(16), s.FontWeight(s.Semibold))
 						ui.Text("未检测到 pyproject.toml、requirements.txt 或 .venv。你可以切换项目目录，或使用「项目扫描总览」发现所有 Python 项目。").Style(mutedText)
 						ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
@@ -159,11 +165,7 @@ func pythonDetailView(st *State) {
 							}
 						})
 
-						ui.Button("刷新").Style(compactBtn).Disabled(func() bool {
-							return ps.Loading.Get()
-						}).OnClick(func() {
-							ps.LoadProject(c, st)
-						})
+						ui.Show(ps.Loading, func() { ui.Spinner().Label("正在刷新环境") })
 					})
 
 					// Action buttons strictly scoped to project type
@@ -193,21 +195,20 @@ func pythonDetailView(st *State) {
 						}
 
 						if proj.Venv.Status != uv.VenvMissing {
-							ui.Button("重建环境").Style(compactBtn).Disabled(isBusy).OnClick(func() {
-								ps.ConfirmRebuildVenv.Set(true)
-							})
-							ui.Button("删除 .venv").Style(dangerBtn).Disabled(isBusy).OnClick(func() {
-								if ps.VenvSizeBytes.Peek() < 0 && !ps.VenvSizeLoading.Peek() {
-									ps.ComputeVenvSize(c)
-								}
-								ps.ConfirmDeleteVenv.Set(true)
-							})
-							ui.Button("在 Finder 打开").Style(compactBtn).OnClick(func() {
-								mygo.Shell.ShowItemInFolder(proj.Venv.Path)
-							})
-							ui.Button("复制解释器路径").Style(compactBtn).OnClick(func() {
-								c.WriteClipboard(proj.Venv.PythonPath)
-								c.Toast("已复制解释器路径")
+							ui.Button("环境操作 ▾").Style(compactBtn).PopoverMenuButton(func(m *ui.Menu) {
+								m.Item("在 Finder 打开").OnClick(func() { mygo.Shell.ShowItemInFolder(proj.Venv.Path) })
+								m.Item("复制解释器路径").Disabled(proj.Venv.PythonPath == "").OnClick(func() {
+									c.WriteClipboard(proj.Venv.PythonPath)
+									c.Toast("已复制解释器路径")
+								})
+								m.Separator()
+								m.Item("重建环境…").Disabled(st.BusyMessage.Peek() != "").OnClick(func() { ps.ConfirmRebuildVenv.Set(true) })
+								m.Item("删除 .venv…").Danger().Disabled(st.BusyMessage.Peek() != "").OnClick(func() {
+									if ps.VenvSizeBytes.Peek() < 0 && !ps.VenvSizeLoading.Peek() {
+										ps.ComputeVenvSize(c)
+									}
+									ps.ConfirmDeleteVenv.Set(true)
+								})
 							})
 							ui.Button("复制激活命令 ▾").Style(compactBtn).PopoverMenuButton(func(m *ui.Menu) {
 								if runtime.GOOS == "windows" {
@@ -251,7 +252,7 @@ func pythonDetailView(st *State) {
 					} else if proj.Type == uv.TypeUV && uvAuto.Enabled {
 						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 							ui.Text("mise 自动激活 .venv 已开启").Style(pillSuccess)
-							ui.Text("python.uv_venv_auto = " + uvAuto.Effective).Style(monoText, s.TextColor(s.Palette.TextMuted))
+							ui.Text("python.uv_venv_auto = "+uvAuto.Effective).Style(monoText, s.TextColor(s.Palette.TextMuted))
 						})
 					} else if proj.Type == uv.TypeRequirements {
 						ui.Row().Style(
@@ -321,7 +322,7 @@ func pythonDetailView(st *State) {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(16)).Children(func() {
 								if proj.Venv.PythonVersion != "" {
-									ui.Text("Python " + proj.Venv.PythonVersion).Style(monoText, s.FontWeight(s.Semibold))
+									ui.Text("Python "+proj.Venv.PythonVersion).Style(monoText, s.FontWeight(s.Semibold))
 								}
 								ui.Text(func() string {
 									if ps.PackagesLoaded.Get() {
@@ -333,9 +334,9 @@ func pythonDetailView(st *State) {
 									ui.Text("最近修改: " + proj.Venv.LastModified.Format("2006-01-02 15:04")).Style(mutedText)
 								}
 							})
-							ui.Text("解释器: " + ShortPath(proj.Venv.PythonPath)).Style(monoText, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							ui.Text("解释器: "+ShortPath(proj.Venv.PythonPath)).Style(monoText, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 							if proj.Venv.Home != "" {
-								ui.Text("基础 Python: " + ShortPath(proj.Venv.Home)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								ui.Text("基础 Python: "+ShortPath(proj.Venv.Home)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 							}
 						})
 					}
@@ -387,7 +388,11 @@ func pythonDetailView(st *State) {
 								return
 							}
 							if len(pkgs) == 0 {
-								ui.Text("没有匹配的包。").Style(mutedText)
+								if ps.PkgQuery.Get() != "" {
+									ui.Button("没有匹配的包，清除搜索").Style(compactBtn).OnClick(func() { ps.PkgQuery.Set("") })
+								} else {
+									ui.Text("当前环境没有已安装的包").Style(mutedText)
+								}
 								return
 							}
 							ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
@@ -478,7 +483,7 @@ func pythonScanView(st *State) {
 						dir := r
 						ui.Row().Style(s.Padding(4, 10), s.Radius(999), s.Background(cardSubtleBg), s.Align(s.Center), s.Gap(6)).Children(func() {
 							ui.Text(ShortPath(dir)).Style(monoText)
-							ui.Button("×").Label("移除 " + dir).Style(s.Padding(0, 4), s.FontSize(12)).OnClick(func() {
+							ui.Button("×").Label("移除 "+dir).Style(s.Padding(0, 4), s.FontSize(12)).OnClick(func() {
 								ps.RemoveScanRoot(st, dir)
 							})
 						})
@@ -527,6 +532,9 @@ func pythonScanView(st *State) {
 							ui.Text("正在扫描中…").Style(mutedText)
 						} else {
 							ui.Text("没有匹配的 Python 项目").Style(mutedText)
+							if ps.ScanFilter.Get() != 0 || ps.ScanQuery.Get() != "" {
+								ui.Button("清除筛选").Style(compactBtn).OnClick(func() { ps.ScanFilter.Set(0); ps.ScanQuery.Set("") })
+							}
 						}
 					})
 					return
@@ -562,7 +570,7 @@ func pythonScanView(st *State) {
 
 							lm := proj.EffectiveLastModified()
 							if !lm.IsZero() {
-								ui.Text("最近修改 " + lm.Format("2006-01-02")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								ui.Text("最近修改 "+lm.Format("2006-01-02")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 							}
 						})
 				}

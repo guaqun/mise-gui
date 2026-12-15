@@ -11,6 +11,7 @@ import (
 
 func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 	st := NewState()
+	st.Page.Set(PageTools)
 	// Populate sample data directly so test runs deterministically without touching host mise state.
 	st.MiseVersion.Set("2026.12.7 macos-arm64")
 	st.Tools.Set([]mise.ToolGroup{
@@ -80,48 +81,8 @@ func TestAppViewMountsAndNavigatesCleanly(t *testing.T) {
 	st.Python.Loaded.Set(true)
 
 	// Build view without auto-running host mise commands.
-	view := func() {
-		ui.Row().Style(rootRow).Children(func() {
-			sidebarPanel(st)
-			ui.Column().Style(mainCol).Children(func() {
-				headerBar(st)
-				ui.Column().Style(mainCol).Children(func() {
-					ui.DynamicOn(st.Page.Get, func(page string) {
-						switch page {
-						case PageConfig:
-							configView(st)
-						case PageEnv:
-							envView(st)
-						case PageDoctor:
-							doctorView(st)
-						case PagePython:
-							pythonView(st)
-						case PageSettings:
-							settingsView(st)
-						default:
-							toolsView(st)
-						}
-					})
-				})
-				bottomStatusBar(st)
-			})
-		})
-		installDialog(st)
-		uninstallAlertDialog(st)
-		batchUninstallAlertDialog(st)
-		discardAlertDialog(st)
-		overwriteAlertDialog(st)
-		gobinConfirmDialog(st)
-		goMigrateConfirmDialog(st)
-		goSingleOverwriteConfirmDialog(st)
-		selfUpdateConfirmDialog(st)
-		selfUpdateAutoConfirmDialog(st)
-		pythonConfirmDialogs(st)
-		appCommandPalette(st)
-		activityLogDialog(st)
-	}
-
-	tt := ui.NewTester(view, 1120, 740)
+	tt := ui.NewTester(func() { workspaceView(st) }, 1120, 740)
+	defer tt.Close()
 
 	// Verify tools page renders
 	if !tt.HasText("go") || !tt.HasText("1.27.4") || !tt.HasText("node") {
@@ -260,19 +221,19 @@ func TestMiddleTruncatePath(t *testing.T) {
 
 func TestToolIconNormalizationAndEmbed(t *testing.T) {
 	iconCases := map[string]string{
-		"go":                           "go",
-		"golang":                       "go",
-		"nodejs":                       "node",
-		"cargo":                        "rust",
-		"kubernetes":                   "kubectl",
-		"npm:@gltf-transform/cli":      "gltf-transform",
-		"npm:@tauri-apps/cli":          "tauri",
-		"npm:@tauri-apps/cli@2.0.0":    "tauri",
-		"npm:pm2":                      "pm2",
-		"github:cli/cli":               "cli",
-		"go:golang.org/x/tools/gopls":  "gopls",
-		"typescript@5":                 "typescript",
-		"uv@0.6":                       "uv",
+		"go":                          "go",
+		"golang":                      "go",
+		"nodejs":                      "node",
+		"cargo":                       "rust",
+		"kubernetes":                  "kubectl",
+		"npm:@gltf-transform/cli":     "gltf-transform",
+		"npm:@tauri-apps/cli":         "tauri",
+		"npm:@tauri-apps/cli@2.0.0":   "tauri",
+		"npm:pm2":                     "pm2",
+		"github:cli/cli":              "cli",
+		"go:golang.org/x/tools/gopls": "gopls",
+		"typescript@5":                "typescript",
+		"uv@0.6":                      "uv",
 	}
 	for in, want := range iconCases {
 		if got := normalizeToolIconKey(in); got != want {

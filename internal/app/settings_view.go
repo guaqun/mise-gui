@@ -31,10 +31,6 @@ func settingsView(st *State) {
 		st.LoadSettings(c)
 	}
 
-	ui.Watch(st.ProxyMode.Get, func(mode, _ int) {
-		st.ApplyProxyMode(c, mode)
-	})
-
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Show(func() bool { return st.SettingsErr.Get() != "" }, func() {
 			errorBanner(st, st.SettingsErr)
@@ -195,7 +191,7 @@ func proxySettingsCard(st *State, c *ui.Context) {
 		// Row 1: Mode segmented
 		ui.Row().Style(settingsRowStyle).Children(func() {
 			ui.Text("代理模式").Style(s.FontSize(13))
-			ui.Segmented(st.ProxyMode, "跟随系统", "手动", "不使用代理").Label("代理模式")
+			ui.Segmented(st.ProxyMode, "跟随系统", "手动", "不使用代理").Label("代理模式").OnChange(func() { st.ApplyProxyMode(c, st.ProxyMode.Peek()) })
 		})
 
 		// Row 2: Live effective proxy

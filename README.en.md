@@ -30,6 +30,8 @@ No prebuilt packages for Windows / Linux yet — they are untested on real hardw
 
 ## Screenshots
 
+These screenshots use sample workspace data.
+
 ![Tools & Versions](docs/screenshots/tools.png)
 
 ![Python Environment](docs/screenshots/python.png)
@@ -52,9 +54,9 @@ No prebuilt packages for Windows / Linux yet — they are untested on real hardw
 
 ## Features
 
-- **Tools & versions**: see installed/active tools, versions and config sources for the current directory; search and filter by All / Active / Updatable; set as project/global, install missing versions, upgrade one or all, uninstall with confirmation; multi-select batch upgrade/uninstall; install dialog with registry suggestions and remote version lookup; per-row "…" menu (copy path, reveal in Finder, etc.).
+- **Tools and versions** — Sort by name, search versions, or filter for active, updatable or missing tools. Click a tool name to copy installation paths or choose a project or global version. Preview the command and scope before installing. Batch upgrades and uninstalls only affect selected tools in the current results. Filtering out a tool deselects it.
 - **Project directory & mise.toml config**: switch working directory via picker, recent-directory dropdown, or drag & drop from Finder; list of loaded config files (global vs project); built-in TOML editor with syntax highlighting, unsaved-changes prompts, external-modification conflict detection, symlink-safe atomic saves, and `Cmd+S` to save and refresh.
-- **Environment variables**: results of `mise env` with sources; search, filter by source, "only what differs from the system" filter; sensitive values masked by default; one-click copy.
+- **Environment variables** — Compare values with the system environment, filter by source, search and copy values. Long PATH lists expand on a search match. Sensitive values are hidden again when you leave the page.
 - **Health check (mise doctor)**: version, shell activation and shims status, core directory copy buttons, grouped/collapsible warnings, one-click `mise trust` for untrusted configs, full report copy.
 - **Python environments (uv / .venv)**: clean separation of concerns (mise manages Python & uv versions; uv manages per-project `.venv` and dependencies with `--no-managed-python --no-python-downloads`, never downloading standalone Python or installing into system Python):
   - **Workspace details**: detects `uv` / `pyproject` / `requirements` / `venv-only` projects, `.venv` health (broken interpreter highlighted + one-click rebuild), dependency conflict checks (`uv pip check`), `uv.lock` staleness detection, searchable package list (editable packages tagged), lazy `.venv` size calculation, symlink-safe `.venv` deletion, and one-click project-local `python.uv_venv_auto` (`--local`) activation in mise.
@@ -112,7 +114,7 @@ go test ./...
 go vet ./...
 ```
 
-The project uses MyGo's `ui.NewTester` for headless UI interaction tests. To debug mise command issues, click "日志" (Log) in the top-right to see every executed command and its raw output, or run `MISE_VERBOSE=1 go run .`.
+The project uses MyGo's `ui.NewTester` for headless UI interaction tests. To debug mise command issues, click "日志" (Log) in the top-right to filter failed commands and copy their output, or run `MISE_VERBOSE=1 go run .`.
 
 ## Project Structure
 

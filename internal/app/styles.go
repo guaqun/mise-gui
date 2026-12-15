@@ -6,35 +6,27 @@ import (
 
 var (
 	// Canvas & surface hierarchy (Light: soft gray canvas + crisp white cards; Dark: deep canvas + elevated cards)
-	canvasBg       = s.LightDark(s.Hex("#f3f5f8"), s.Hex("#111318"))
-	sidebarBg      = s.LightDark(s.Hex("#eceff4"), s.Hex("#161920"))
-	cardBg         = s.LightDark(s.Hex("#ffffff"), s.Hex("#1c1f27"))
-	cardSubtleBg   = s.LightDark(s.Hex("#f7f8fb"), s.Hex("#232732"))
-	cardBorderCol  = s.LightDark(s.RGBA(15, 23, 42, 0.07), s.RGBA(255, 255, 255, 0.08))
-	hairlineCol    = s.LightDark(s.RGBA(15, 23, 42, 0.06), s.RGBA(255, 255, 255, 0.07))
-	cardShadowCol  = s.LightDark(s.RGBA(15, 23, 42, 0.05), s.RGBA(0, 0, 0, 0.0))
+	canvasBg      = s.LightDark(s.Hex("#f9fafc"), s.Hex("#15171d"))
+	sidebarBg     = s.LightDark(s.Hex("#f0f3f8"), s.Hex("#1b1e26"))
+	cardBg        = s.LightDark(s.Hex("#ffffff"), s.Hex("#20242e"))
+	cardSubtleBg  = s.LightDark(s.Hex("#f5f7fa"), s.Hex("#292e3a"))
+	cardBorderCol = s.LightDark(s.RGBA(15, 23, 42, 0.10), s.RGBA(255, 255, 255, 0.08))
+	hairlineCol   = s.LightDark(s.RGBA(15, 23, 42, 0.08), s.RGBA(255, 255, 255, 0.10))
+	cardShadowCol = s.LightDark(s.RGBA(15, 23, 42, 0.025), s.RGBA(0, 0, 0, 0.0))
 
 	// Adaptive semantic tint colors (used strictly for icon tiles, key metrics, and status pills)
-	successBg = s.LightDark(s.Hex("#dcfce7"), s.Hex("#14532d"))
-	successFg = s.LightDark(s.Hex("#15803d"), s.Hex("#86efac"))
+	successBg = s.LightDark(s.Hex("#ddf6ec"), s.Hex("#14532d"))
+	successFg = s.LightDark(s.Hex("#087954"), s.Hex("#86efac"))
 	warnBg    = s.LightDark(s.Hex("#fef3c7"), s.Hex("#451a03"))
 	warnFg    = s.LightDark(s.Hex("#b45309"), s.Hex("#fcd34d"))
 	dangerBg  = s.LightDark(s.Hex("#fee2e2"), s.Hex("#450a0a"))
 	dangerFg  = s.LightDark(s.Hex("#b91c1c"), s.Hex("#fca5a5"))
-	accentBg  = s.LightDark(s.Hex("#dbeafe"), s.Hex("#172554"))
-	accentFg  = s.LightDark(s.Hex("#1d4ed8"), s.Hex("#93c5fd"))
+	accentBg  = s.LightDark(s.Hex("#e3edff"), s.Hex("#172554"))
+	accentFg  = s.LightDark(s.Hex("#215fc6"), s.Hex("#93c5fd"))
 	purpleBg  = s.LightDark(s.Hex("#ede9fe"), s.Hex("#2e1065"))
 	purpleFg  = s.LightDark(s.Hex("#6d28d9"), s.Hex("#c4b5fd"))
 	cyanBg    = s.LightDark(s.Hex("#cffafe"), s.Hex("#083344"))
 	cyanFg    = s.LightDark(s.Hex("#0e7490"), s.Hex("#67e8f9"))
-
-	// Solid icon tile colors for sidebar navigation
-	navBlue   = s.Hex("#2563eb")
-	navPurple = s.Hex("#7c3aed")
-	navCyan   = s.Hex("#0891b2")
-	navGreen  = s.Hex("#16a34a")
-	navAmber  = s.Hex("#d97706")
-	navSlate  = s.Hex("#475569")
 
 	// Layout containers
 	rootRow = s.Of(
@@ -43,9 +35,8 @@ var (
 		s.Background(canvasBg),
 	)
 
-	// Fixed 220px sidebar; content pane scrolls independently so min-width (860px) never overlaps
 	sidebarCol = s.Of(
-		s.Width(220),
+		s.Width(212), s.NoShrink(true),
 		s.Height(s.Fill),
 		s.Background(sidebarBg),
 		s.BorderWidth(0, 1, 0, 0),
@@ -61,7 +52,7 @@ var (
 
 	topBar = s.Of(
 		s.Width(s.Fill),
-		s.Padding(18, 24, 10, 24),
+		s.Padding(21, 24, 16, 24),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Gap(14),
@@ -77,7 +68,7 @@ var (
 		s.Gap(12),
 		s.BorderWidth(1, 0, 0, 0),
 		s.BorderColor(hairlineCol),
-		s.Background(sidebarBg),
+		s.Background(cardBg),
 	)
 
 	// Floating white / elevated cards
@@ -85,19 +76,7 @@ var (
 		s.Width(s.Fill),
 		s.Padding(16),
 		s.Gap(12),
-		s.Radius(14),
-		s.Background(cardBg),
-		s.BorderWidth(1),
-		s.BorderColor(cardBorderCol),
-		s.Shadow(s.BoxShadow{Y: 1, Blur: 6, Color: cardShadowCol}),
-	)
-
-	kpiCardStyle = s.Of(
-		s.Grow(1),
-		s.MinWidth(0),
-		s.Padding(16, 18),
-		s.Gap(6),
-		s.Radius(14),
+		s.Radius(11),
 		s.Background(cardBg),
 		s.BorderWidth(1),
 		s.BorderColor(cardBorderCol),
@@ -130,8 +109,9 @@ var (
 
 	// Sidebar nav item styles
 	navRowStyle = s.Of(
+		s.Height(39),
 		s.Width(s.Fill),
-		s.Padding(7, 10),
+		s.Padding(10, 11),
 		s.Radius(8),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
@@ -140,21 +120,19 @@ var (
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 	)
 
+	barButton      = s.Of(compactBtn, s.Height(32), s.Gap(6), s.Background(cardBg), s.BorderColor(cardBorderCol))
+	barIcon        = s.Of(s.Width(16), s.Height(16))
+	toolbar        = s.Of(s.Width(s.Fill), s.Padding(0, 24, 14, 24), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween))
 	navRowSelected = s.Of(
-		s.Background(s.Palette.Accent),
-		s.Hover(s.Background(s.Palette.Accent)),
-		s.TextColor(s.Palette.AccentText),
+		s.Background(accentBg),
+		s.Hover(s.Background(accentBg)),
+		s.TextColor(accentFg),
 	)
 
 	// Typography hierarchy
-	titleText = s.Of(
-		s.FontSize(21),
-		s.FontWeight(s.Bold),
-		s.TextColor(s.Palette.Text),
-	)
 
-	kpiNumber = s.Of(
-		s.FontSize(30),
+	titleText = s.Of(
+		s.FontSize(22),
 		s.FontWeight(s.Bold),
 		s.TextColor(s.Palette.Text),
 	)
@@ -183,8 +161,8 @@ var (
 
 	// Pills / tags
 	pillBase = s.Of(
-		s.Padding(2, 9),
-		s.Radius(999),
+		s.Padding(3, 7),
+		s.Radius(6),
 		s.FontSize(11),
 		s.FontWeight(s.Medium),
 	)
@@ -198,7 +176,7 @@ var (
 	pillMuted   = s.Of(pillBase, s.Background(cardSubtleBg), s.TextColor(s.Palette.TextMuted))
 
 	compactBtn = s.Of(
-		s.Padding(5, 11),
+		s.Padding(6, 11),
 		s.Radius(8),
 		s.FontSize(12),
 	)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -54,18 +55,7 @@ func View(st *State) func() {
 				}
 			}
 		})
-		ui.Shortcut(ui.Cmd, ui.KeyR, func() {
-			st.RefreshAll(c)
-			if st.Page.Peek() == PageDoctor {
-				st.RunDoctor(c)
-			}
-			if st.Page.Peek() == PagePython {
-				st.Python.LoadProject(c, st)
-			}
-			if st.Page.Peek() == PageSettings {
-				st.LoadSettings(c)
-			}
-		})
+		ui.Shortcut(ui.Cmd, ui.KeyR, func() { st.refreshPage(c) })
 		ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 			if st.Page.Peek() == PageConfig {
 				st.SaveCurrentConfig(c)
@@ -80,61 +70,67 @@ func View(st *State) func() {
 		}
 		ui.OnCleanup(st.StartConfigWatcher(c))
 
-		ui.Row().
-			Style(
-				rootRow,
-				s.When(st.FileDragHover, s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))),
-			).
-			OnFileDragOver(func(in bool) { st.FileDragHover.Set(in) }).
-			OnFileDrop(func(paths []string) {
-				st.FileDragHover.Set(false)
-				st.HandleDroppedPaths(c, paths)
-			}).
-			Children(func() {
-				sidebarPanel(st)
-
-				ui.Column().Style(mainCol).Children(func() {
-					headerBar(st)
-
-					// Active page body
-					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-						ui.DynamicOn(st.Page.Get, func(page string) {
-							switch page {
-							case PageConfig:
-								configView(st)
-							case PageEnv:
-								envView(st)
-							case PageDoctor:
-								doctorView(st)
-							case PagePython:
-								pythonView(st)
-							case PageSettings:
-								settingsView(st)
-							default:
-								toolsView(st)
-							}
-						})
-					})
-
-					bottomStatusBar(st)
-				})
-			})
-
-		// Modal dialogs & command palette
-		appCommandPalette(st)
-		installDialog(st)
-		uninstallAlertDialog(st)
-		batchUninstallAlertDialog(st)
-		discardAlertDialog(st)
-		overwriteAlertDialog(st)
-		gobinConfirmDialog(st)
-		goMigrateConfirmDialog(st)
-		goSingleOverwriteConfirmDialog(st)
-		selfUpdateConfirmDialog(st)
-		selfUpdateAutoConfirmDialog(st)
-		pythonConfirmDialogs(st)
-		activityLogDialog(st)
+		workspaceView(st)
 	}
+}
+
+// workspaceView also mounts in the UI tests without starting host commands or file watchers.
+func workspaceView(st *State) {
+	c := ui.Current()
+	ui.Row().
+		Style(
+			rootRow,
+			s.When(st.FileDragHover, s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))),
+		).
+		OnFileDragOver(func(in bool) { st.FileDragHover.Set(in) }).
+		OnFileDrop(func(paths []string) {
+			st.FileDragHover.Set(false)
+			st.HandleDroppedPaths(c, paths)
+		}).
+		Children(func() {
+			sidebarPanel(st)
+
+			ui.Column().Style(mainCol).Children(func() {
+				headerBar(st)
+
+				// Active page body
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+					ui.DynamicOn(st.Page.Get, func(page string) {
+						switch page {
+						case PageConfig:
+							configView(st)
+						case PageEnv:
+							envView(st)
+						case PageDoctor:
+							doctorView(st)
+						case PagePython:
+							pythonView(st)
+						case PageSettings:
+							settingsView(st)
+						default:
+							toolsView(st)
+						}
+					})
+				})
+
+				bottomStatusBar(st)
+			})
+		})
+
+	// Modal dialogs & command palette
+	appCommandPalette(st)
+	installDialog(st)
+	uninstallAlertDialog(st)
+	batchUninstallAlertDialog(st)
+	discardAlertDialog(st)
+	overwriteAlertDialog(st)
+	gobinConfirmDialog(st)
+	goMigrateConfirmDialog(st)
+	goSingleOverwriteConfirmDialog(st)
+	selfUpdateConfirmDialog(st)
+	selfUpdateAutoConfirmDialog(st)
+	pythonConfirmDialogs(st)
+	activityLogDialog(st)
 }
 
 func appCommandPalette(st *State) {
@@ -152,7 +148,7 @@ func appCommandPalette(st *State) {
 			{ID: "page:python", Title: "切换到：Python 环境 (uv / .venv)", Keywords: "python uv venv pip lock", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key5}},
 			{ID: "page:settings", Title: "切换到：设置 (GOBIN / mise settings)", Keywords: "settings preferences gobin go shezhi", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.KeyComma}},
 			{ID: "action:scan-python", Title: "扫描所有 Python 项目 (.venv 健康总览)", Keywords: "python uv scan venv"},
-			{ID: "action:install", Title: "安装新工具或版本…", Keywords: "install add anzhuang"},
+			{ID: "action:install", Title: "安装新工具或版本…", Disabled: st.BusyMessage.Get() != "", Keywords: "install add anzhuang"},
 			{ID: "action:upgrade-all", Title: fmt.Sprintf("升级全部可更新工具 (%d)", outdated), Keywords: "upgrade update shengji", Disabled: outdated == 0 || st.BusyMessage.Get() != ""},
 			{ID: "action:choose-dir", Title: "切换项目目录…", Keywords: "folder directory open mulu"},
 			{ID: "action:create-toml", Title: "创建当前项目 mise.toml", Keywords: "create toml new"},
@@ -193,12 +189,7 @@ func appCommandPalette(st *State) {
 			st.Python.StartScan(c)
 		case id == "action:install":
 			st.Page.Set(PageTools)
-			st.InstallTool.Set("")
-			st.InstallVersion.Set("latest")
-			st.RemoteVersions.Set(nil)
-			st.RemoteForTool.Set("")
-			st.InstallOpen.Set(true)
-			st.LoadRegistry(c)
+			st.openInstall(c, "")
 		case id == "action:upgrade-all":
 			st.RunMutation(c, "升级全部工具", func(ctx context.Context, wd string, onLine func(string)) (string, error) {
 				return st.Client.Upgrade(ctx, wd, "", onLine)
@@ -209,10 +200,7 @@ func appCommandPalette(st *State) {
 			st.Page.Set(PageConfig)
 			st.CreateProjectConfig(c)
 		case id == "action:refresh":
-			st.RefreshAll(c)
-			if st.Page.Peek() == PageDoctor {
-				st.RunDoctor(c)
-			}
+			st.refreshPage(c)
 		case id == "action:run-doctor":
 			st.Page.Set(PageDoctor)
 			st.RunDoctor(c)
@@ -249,7 +237,7 @@ func errorBanner(st *State, errSig *ui.Signal[string]) {
 					st.TrustCurrentDir(c)
 				})
 			})
-			ui.Button("重试").Style(compactBtn).OnClick(func() { st.RefreshAll(c) })
+			ui.Button("重试").Style(compactBtn).OnClick(func() { st.refreshPage(c) })
 		})
 	})
 }
@@ -258,10 +246,10 @@ func discardAlertDialog(st *State) {
 	ui.AlertDialog(
 		st.ConfirmDiscard,
 		"当前配置文件有未保存的修改",
-		"切换目录或配置文件将放弃尚未保存的编辑，是否继续？",
+		"继续操作会丢失当前文件中尚未保存的修改。",
 		ui.AlertButton{Label: "留在当前文件"},
 		ui.AlertButton{
-			Label:       "放弃修改并切换",
+			Label:       "放弃修改并继续",
 			Destructive: true,
 			OnClick: func() {
 				st.ConfirmDiscardAction()
@@ -300,7 +288,13 @@ func batchUninstallAlertDialog(st *State) {
 		func() string {
 			return fmt.Sprintf("确认批量卸载所选 %d 个工具？", st.SelectedTools.Len())
 		},
-		"此操作将卸载所选工具的所有本地已安装版本，可随时重新安装。",
+		func() string {
+			names := st.selectedToolNames()
+			if len(names) > 8 {
+				return "将卸载所选工具的所有本地版本。\n" + strings.Join(names[:8], "、") + fmt.Sprintf(" 等 %d 项", len(names))
+			}
+			return "将卸载以下工具的所有本地版本。\n" + strings.Join(names, "、")
+		},
 		ui.AlertButton{Label: "取消"},
 		ui.AlertButton{
 			Label:       "确认批量卸载",
@@ -327,69 +321,42 @@ func shortMiseVersion(raw string) string {
 	return raw
 }
 
-func sidebarNavItem(st *State, pageID, iconText string, iconColor s.Color, title, tip string, badge func()) {
-	isActive := func() bool { return st.Page.Get() == pageID }
-
-	ui.Row().
-		Style(
-			navRowStyle,
-			s.When(isActive, navRowSelected),
-		).
-		Tooltip(tip).
-		OnClick(func() { st.Page.Set(pageID) }).
-		Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(9), s.Grow(1), s.MinWidth(0)).Children(func() {
-				// Colored rounded icon tile
-				ui.Box().Style(
-					s.Width(22),
-					s.Height(22),
-					s.Radius(6),
-					s.Background(iconColor),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-				).Children(func() {
-					ui.Text(iconText).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Hex("#ffffff")))
-				})
-				ui.Text(title).Style(
-					s.FontSize(13),
-					s.FontWeight(s.Medium),
-					s.SingleLine(true),
-					s.When(isActive, s.TextColor(s.Palette.AccentText)),
-				)
-			})
-			if badge != nil {
-				badge()
-			}
-		})
+func sidebarNavItem(st *State, pageID string, icon *ui.SVG, title, tip string, badge func()) {
+	active := func() bool { return st.Page.Get() == pageID }
+	ui.ButtonBase().Label(title).Style(navRowStyle, s.When(active, navRowSelected)).
+		Tooltip(tip).OnClick(func() { st.Page.Set(pageID) }).Children(func() {
+		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted), s.When(active, s.TextColor(accentFg)))
+		ui.Text(title).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.When(active, s.TextColor(accentFg), s.FontWeight(s.Semibold)))
+		if badge != nil {
+			badge()
+		}
+	})
 }
 
 func sidebarPanel(st *State) {
 	c := ui.Current()
 
 	ui.Column().Style(sidebarCol).Children(func() {
-		// Top section: Workspace
-		ui.Column().Style(s.Width(s.Fill), s.Padding(16, 12, 10, 12), s.Gap(8)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Text("工作区").Style(sectionHeading)
-				ui.Button("~").Tooltip("切换到主目录").Style(s.Padding(1, 6), s.Radius(6), s.FontSize(11)).OnClick(func() {
-					if home, err := os.UserHomeDir(); err == nil && home != "" {
-						st.SetWorkDir(c, home)
-					}
-				})
-			})
-
+		ui.Column().Style(s.Width(s.Fill), s.Padding(22, 12, 12, 12), s.Gap(10)).Children(func() {
+			ui.Text("工作区").Style(sectionHeading, s.Padding(0, 9))
 			dirMenu := func(m *ui.Menu) {
 				curDir := filepath.Clean(st.WorkDir.Peek())
+				home, _ := os.UserHomeDir()
+				if home != "" {
+					m.Item("主目录 (~)").Checked(home == curDir).Disabled(home == curDir).OnClick(func() { st.SetWorkDir(c, home) })
+				}
+				m.Item("选择其他目录…").OnClick(func() { st.ChooseWorkDir(c) })
 				recents := st.RecentDirs.Peek()
 				if len(recents) > 0 {
+					m.Separator()
 					for _, d := range recents {
 						dir := filepath.Clean(d)
 						name := filepath.Base(dir)
 						if name == "" || name == "/" {
 							name = dir
 						}
-						if home, err := os.UserHomeDir(); err == nil && home != "" && dir == filepath.Clean(home) {
-							name = "主目录 (~)"
+						if home != "" && dir == filepath.Clean(home) {
+							continue
 						}
 						isCur := dir == curDir
 						exists := isValidDir(dir)
@@ -410,12 +377,7 @@ func sidebarPanel(st *State) {
 								st.SetWorkDir(c, dir)
 							})
 					}
-					m.Separator()
-				}
-				m.Item("选择其他目录…").OnClick(func() {
-					st.ChooseWorkDir(c)
-				})
-				if len(recents) > 0 {
+
 					m.Item("清除最近记录").Danger().OnClick(func() {
 						st.ClearRecentDirs()
 						c.Toast("已清除最近目录记录")
@@ -423,68 +385,53 @@ func sidebarPanel(st *State) {
 				}
 			}
 
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.Padding(10, 11),
-				s.Gap(6),
-				s.Radius(10),
-				s.Background(cardBg),
-				s.BorderWidth(1),
-				s.BorderColor(cardBorderCol),
-			).Children(func() {
+			ui.Button("").Label("切换目录").Tooltip(func() string { return ShortPath(st.WorkDir.Get()) + " · 切换目录或拖入文件夹" }).
+				Style(barButton, s.Width(s.Fill), s.Height(48), s.Padding(8, 10), s.Gap(9)).
+				PopoverMenuButton(dirMenu).Children(func() {
+				ui.Icon(iconFolder).Style(s.Width(20), s.Height(20), s.TextColor(accentFg))
 				ui.Text(func() string {
 					wd := st.WorkDir.Get()
-					if home, err := os.UserHomeDir(); err == nil && home != "" && filepath.Clean(wd) == filepath.Clean(home) {
+					if ShortPath(wd) == "~" {
 						return "主目录"
 					}
-					base := filepath.Base(wd)
-					if base == "" || base == "/" {
-						return wd
-					}
-					return base
-				}).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true))
-
-				// Show ~/ shortened path (middle-truncated when long) so screenshots never expose local username
-				ui.Text(func() string {
-					return MiddleTruncatePath(ShortPath(st.WorkDir.Get()), 26)
-				}).Tooltip(func() string {
-					return ShortPath(st.WorkDir.Get())
-				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-
-				ui.Button("切换目录 ▾").
-					Tooltip("切换最近目录或选择其他文件夹（也支持从 Finder 拖入）").
-					Style(s.Width(s.Fill), compactBtn).
-					PopoverMenuButton(dirMenu)
+					return filepath.Base(wd)
+				}).Style(s.Grow(1), s.MinWidth(0), s.FontWeight(s.Semibold), s.FontSize(14), s.SingleLine(true))
+				ui.Icon(iconSwitch).Style(barIcon, s.TextColor(s.Palette.TextMuted))
+			})
+			ui.ButtonBase().Label("命令面板").Style(navRowStyle).OnClick(func() { st.CommandPalette.Open.Set(true) }).Children(func() {
+				ui.Text("⌘").Style(s.Width(18), s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+				ui.Text("命令面板").Style(s.FontSize(13), s.Grow(1))
+				ui.Text("⌘ K").Style(sectionHeading, s.Background(cardBg), s.Radius(5), s.Padding(2, 5), s.BorderWidth(1), s.BorderColor(cardBorderCol))
 			})
 		})
 
 		// Middle section: Navigation
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(6, 12), s.Gap(4)).Children(func() {
-			ui.Text("管理").Style(sectionHeading, s.Padding(4, 6, 4, 6))
+			ui.Text("管理").Style(sectionHeading, s.Padding(4, 10, 6, 10))
 
-			sidebarNavItem(st, PageTools, "T", navBlue, "工具与版本", "工具与版本 (⌘1)", func() {
+			sidebarNavItem(st, PageTools, iconTools, "工具与版本", "工具与版本 (⌘1)", func() {
 				ui.Show(func() bool { return st.OutdatedCnt.Get() > 0 }, func() {
 					ui.Badge(func() string { return fmt.Sprintf("↑%d", st.OutdatedCnt.Get()) }).Style(pillWarn)
 				}, func() {
 					ui.Show(func() bool { return len(st.Tools.Get()) > 0 }, func() {
-						ui.Badge(func() string { return fmt.Sprint(len(st.Tools.Get())) })
+						ui.Text(func() string { return fmt.Sprint(len(st.Tools.Get())) }).Style(mutedText)
 					})
 				})
 			})
 
-			sidebarNavItem(st, PageConfig, "{}", navPurple, "配置 mise.toml", "配置 mise.toml (⌘2)", func() {
+			sidebarNavItem(st, PageConfig, iconConfig, "配置 mise.toml", "配置 mise.toml (⌘2)", func() {
 				ui.Show(func() bool { return len(st.Configs.Get()) > 0 }, func() {
-					ui.Badge(func() string { return fmt.Sprint(len(st.Configs.Get())) })
+					ui.Text(func() string { return fmt.Sprint(len(st.Configs.Get())) }).Style(mutedText)
 				})
 			})
 
-			sidebarNavItem(st, PageEnv, "$", navCyan, "环境变量", "环境变量 (⌘3)", func() {
+			sidebarNavItem(st, PageEnv, iconEnv, "环境变量", "环境变量 (⌘3)", func() {
 				ui.Show(func() bool { return len(st.EnvVars.Get()) > 0 }, func() {
-					ui.Badge(func() string { return fmt.Sprint(len(st.EnvVars.Get())) })
+					ui.Text(func() string { return fmt.Sprint(len(st.EnvVars.Get())) }).Style(mutedText)
 				})
 			})
 
-			sidebarNavItem(st, PageDoctor, "✓", navGreen, "健康检查", "健康检查 (⌘4)", func() {
+			sidebarNavItem(st, PageDoctor, iconHealth, "健康检查", "健康检查 (⌘4)", func() {
 				ui.Show(func() bool {
 					rep := st.DoctorReport.Get()
 					return len(rep.Problems)+len(rep.Warnings) > 0
@@ -492,11 +439,11 @@ func sidebarPanel(st *State) {
 					ui.Badge(func() string {
 						rep := st.DoctorReport.Get()
 						return fmt.Sprint(len(rep.Problems) + len(rep.Warnings))
-					}).Style(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
+					}).Style(pillWarn, s.When(func() bool { return len(st.DoctorReport.Get().Problems) > 0 }, pillDanger))
 				})
 			})
 
-			sidebarNavItem(st, PagePython, "Py", navAmber, "Python 环境", "Python 环境 (⌘5)", func() {
+			sidebarNavItem(st, PagePython, iconPython, "Python 环境", "Python 环境 (⌘5)", func() {
 				ui.Show(func() bool {
 					return st.Python.IssueBadgeCnt.Get() > 0
 				}, func() {
@@ -515,7 +462,7 @@ func sidebarPanel(st *State) {
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(hairlineCol),
 		).Children(func() {
-			sidebarNavItem(st, PageSettings, "⚙", navSlate, "设置", "设置 (⌘,)", nil)
+			sidebarNavItem(st, PageSettings, iconSettings, "设置", "设置 (⌘,)", nil)
 
 			ui.Segmented(st.ThemeMode, "自动", "浅色", "深色").FillEqually().Label("外观主题")
 
@@ -553,37 +500,32 @@ func headerBar(st *State) {
 
 			ui.Text(func() string {
 				return ShortPath(st.WorkDir.Get())
-			}).Style(mutedText, s.SingleLine(true))
+			}).Tooltip(st.WorkDir).Style(mutedText, s.SingleLine(true))
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Button("⌘K 命令").Tooltip("打开命令面板 (⌘K)").Style(s.Padding(5, 12), s.Radius(999), s.FontSize(12)).OnClick(func() {
-				st.CommandPalette.Open.Set(true)
-			})
-
-			ui.Button(func() string {
-				n := len(st.Logs.Get())
-				if n > 0 {
-					return fmt.Sprintf("日志 (%d)", n)
-				}
-				return "日志"
-			}).Tooltip("查看命令执行日志").Style(compactBtn).OnClick(func() {
+			ui.Button("").Label("日志").Tooltip("查看命令执行日志").Style(barButton).OnClick(func() {
 				st.LogOpen.Set(true)
+			}).Children(func() {
+				ui.Icon(iconLogs).Style(barIcon)
+				ui.Text(func() string {
+					if n := len(st.Logs.Get()); n > 0 {
+						return fmt.Sprintf("日志 %d", n)
+					}
+					return "日志"
+				})
 			})
-
-			ui.Button("刷新").Tooltip("刷新当前目录状态 (⌘R)").Style(compactBtn).Disabled(func() bool {
-				return st.Loading.Get()
-			}).OnClick(func() {
-				st.RefreshAll(c)
-				if st.Page.Peek() == PageDoctor {
-					st.RunDoctor(c)
-				}
-				if st.Page.Peek() == PagePython {
-					st.Python.LoadProject(c, st)
-				}
-				if st.Page.Peek() == PageSettings {
-					st.LoadSettings(c)
-				}
+			ui.Button("").Label("刷新").Tooltip("刷新当前目录状态 (⌘R)").Style(barButton).
+				Disabled(st.Loading).OnClick(func() { st.refreshPage(c) }).Children(func() {
+				ui.Icon(iconRefresh).Style(barIcon)
+				ui.Text("刷新")
+			})
+			ui.Show(func() bool { return st.Page.Get() == PageTools }, func() {
+				ui.PrimaryButton("").Label("安装工具").Style(compactBtn, s.Gap(5), s.Height(32), s.Padding(6, 14)).
+					Disabled(func() bool { return st.BusyMessage.Get() != "" }).OnClick(func() { st.openInstall(c, "") }).Children(func() {
+					ui.Icon(iconPlus).Style(barIcon)
+					ui.Text("安装工具").Style(s.FontWeight(s.Semibold))
+				})
 			})
 		})
 	})
@@ -609,13 +551,43 @@ func bottomStatusBar(st *State) {
 				if st.Loading.Get() {
 					return "正在刷新 mise 状态…"
 				}
-				total := len(st.Tools.Get())
-				active := st.ActiveCnt.Get()
-				outdated := st.OutdatedCnt.Get()
-				if outdated > 0 {
-					return fmt.Sprintf("就绪 · %d 个工具（%d 已激活，%d 可更新）", total, active, outdated)
+				switch st.Page.Get() {
+				case PageTools:
+					if st.ErrorMsg.Get() != "" {
+						return "工具列表刷新失败"
+					}
+					if st.ToolFilter.Get() != filterAll || st.ToolQuery.Get() != "" {
+						return fmt.Sprintf("显示 %d / %d 个工具", len(st.FilteredTools.Get()), len(st.Tools.Get()))
+					}
+					return fmt.Sprintf("共 %d 个工具  ·  %d 已激活", len(st.Tools.Get()), st.ActiveCnt.Get())
+				case PageConfig:
+					return fmt.Sprintf("已加载 %d 个配置文件", len(st.Configs.Get()))
+				case PageEnv:
+					if st.ShowSecrets.Get() {
+						return "正在显示敏感值"
+					}
+					return fmt.Sprintf("共 %d 个环境变量  ·  敏感值已隐藏", len(st.EnvVars.Get()))
+				case PageDoctor:
+					if st.DoctorLoading.Get() {
+						return "正在诊断…"
+					}
+					if st.DoctorErr.Get() != "" {
+						return "诊断失败"
+					}
+					rep := st.DoctorReport.Get()
+					return fmt.Sprintf("%d 个问题  ·  %d 条警告", len(rep.Problems), len(rep.Warnings))
+				case PagePython:
+					if st.Python.Scanning.Get() {
+						return "正在扫描 Python 项目…"
+					}
+					if st.Python.Loading.Get() {
+						return "正在读取 Python 环境…"
+					}
+					if st.Python.SubTab.Get() == 1 {
+						return fmt.Sprintf("发现 %d 个项目", len(st.Python.ScanProjects.Get()))
+					}
 				}
-				return fmt.Sprintf("就绪 · %d 个工具（%d 已激活）", total, active)
+				return "就绪"
 			}).Style(mutedText, s.SingleLine(true))
 		})
 
@@ -627,20 +599,34 @@ func bottomStatusBar(st *State) {
 				ui.Button("取消").Style(s.Padding(2, 8), s.FontSize(11), s.TextColor(s.Palette.Danger)).OnClick(func() {
 					st.CancelMutation(c)
 				})
+			}, func() {
+				ui.Show(func() bool { return st.Page.Get() == PageTools && len(st.Tools.Get()) > 0 }, func() {
+					ui.Text("点击工具名查看版本详情").Style(mutedText)
+				})
 			})
 		})
 	})
 }
 
 func activityLogDialog(st *State) {
+	c := ui.Current()
 	ui.Dialog(st.LogOpen, func(panel ui.Element) {
+		failedOnly := ui.NewSignal(false)
+		entries := ui.NewMemoFunc(func() []LogEntry {
+			all := st.Logs.Get()
+			if !failedOnly.Get() {
+				return all
+			}
+			return slices.DeleteFunc(slices.Clone(all), func(e LogEntry) bool { return !e.Failed })
+		}, nil)
 		panel.Label("命令日志").Style(s.Width(620), s.MaxHeight(520), s.Padding(20), s.Gap(12), s.Radius(12))
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Text("命令执行日志").Style(s.FontSize(16), s.FontWeight(s.Semibold))
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Button("清空").Style(compactBtn).OnClick(func() {
-					st.Logs.Set(nil)
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Switch(failedOnly, "只看失败")
+				ui.Button("清空已完成").Style(compactBtn).Disabled(func() bool { return len(st.Logs.Get()) == 0 }).OnClick(func() {
+					st.Logs.Set(slices.DeleteFunc(slices.Clone(st.Logs.Peek()), func(e LogEntry) bool { return !e.Running }))
 				})
 				ui.Button("关闭").Style(compactBtn).OnClick(func() {
 					st.LogOpen.Set(false)
@@ -649,10 +635,15 @@ func activityLogDialog(st *State) {
 		})
 
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(380), s.Gap(8)).Children(func() {
-			ui.Show(func() bool { return len(st.Logs.Get()) == 0 }, func() {
-				ui.Text("暂无命令执行记录。").Style(mutedText)
+			ui.Show(func() bool { return len(entries.Get()) == 0 }, func() {
+				ui.Text(func() string {
+					if failedOnly.Get() {
+						return "暂无失败记录"
+					}
+					return "暂无命令执行记录"
+				}).Style(mutedText)
 			}, func() {
-				ui.For(st.Logs, func(e LogEntry) int { return e.ID }, func(e LogEntry) {
+				ui.For(entries, func(e LogEntry) int { return e.ID }, func(e LogEntry) {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Padding(10, 12),
@@ -663,7 +654,7 @@ func activityLogDialog(st *State) {
 						s.BorderColor(s.Palette.Border),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text(e.Command).Style(monoText, s.FontWeight(s.Semibold))
+							ui.Text(e.Command).Tooltip(e.Command).Style(monoText, s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 								if e.Running {
 									ui.Text("运行中").Style(pillAccent)
@@ -673,6 +664,9 @@ func activityLogDialog(st *State) {
 									ui.Text("成功").Style(pillSuccess)
 								}
 								ui.Text(e.Time).Style(mutedText)
+								if e.Output != "" {
+									ui.Button("复制输出").Style(compactBtn).OnClick(func() { c.WriteClipboard(e.Output); c.Toast("已复制命令输出") })
+								}
 							})
 						})
 						if e.Output != "" {

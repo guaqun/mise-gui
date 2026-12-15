@@ -93,15 +93,16 @@ type State struct {
 	doctorCancel context.CancelFunc
 
 	// Settings concurrency control (main thread only)
-	settingsGen       uint64
-	settingsCancel    context.CancelFunc
-	selfUpdateGen     uint64
-	selfUpdateCancel  context.CancelFunc
+	settingsGen      uint64
+	settingsCancel   context.CancelFunc
+	selfUpdateGen    uint64
+	selfUpdateCancel context.CancelFunc
 
 	// Tools page state
 	Tools                 *ui.Signal[[]mise.ToolGroup]
 	ToolQuery             *ui.Signal[string]
-	ToolFilter            *ui.Signal[int] // 0=All, 1=Active, 2=Outdated
+	ToolFilter            *ui.Signal[int] // 0=All, 1=Active, 2=Outdated, 3=Missing
+	FilteredTools         *ui.Memo[[]mise.ToolGroup]
 	OutdatedCnt           *ui.Memo[int]
 	ActiveCnt             *ui.Memo[int]
 	SelectedTools         *ui.Set[string]
@@ -154,31 +155,31 @@ type State struct {
 	DoctorErr     *ui.Signal[string]
 
 	// Settings page state
-	GoSetGobin              *ui.Signal[mise.GoSetGobinSetting]
-	GoBinPath               *ui.Signal[mise.GoBinPathStatus]
-	MigrableGoTools         *ui.Signal[[]mise.MigratedGoTool]
-	MiseSelf                *ui.Signal[mise.MiseSelfInfo]
-	SelfUpdateChecking      *ui.Signal[bool]
-	SelfUpdateAuto          *ui.Signal[bool]
-	CheckUpdateOnLaunch     *ui.Signal[bool]
-	ProxyMode               *ui.Signal[int] // 0=system, 1=manual, 2=direct
-	ProxyURL                *ui.Signal[string]
-	ProxyNoProxy            *ui.Signal[string]
-	ProxyResolved           *ui.Signal[proxy.Resolved]
-	ProxyErr                *ui.Signal[string]
-	ProxyTesting            *ui.Signal[bool]
-	ProxyTestResult         *ui.Signal[string]
-	SettingsLoading         *ui.Signal[bool]
-	SettingsLoaded          *ui.Signal[bool]
-	SettingsErr             *ui.Signal[string]
+	GoSetGobin               *ui.Signal[mise.GoSetGobinSetting]
+	GoBinPath                *ui.Signal[mise.GoBinPathStatus]
+	MigrableGoTools          *ui.Signal[[]mise.MigratedGoTool]
+	MiseSelf                 *ui.Signal[mise.MiseSelfInfo]
+	SelfUpdateChecking       *ui.Signal[bool]
+	SelfUpdateAuto           *ui.Signal[bool]
+	CheckUpdateOnLaunch      *ui.Signal[bool]
+	ProxyMode                *ui.Signal[int] // 0=system, 1=manual, 2=direct
+	ProxyURL                 *ui.Signal[string]
+	ProxyNoProxy             *ui.Signal[string]
+	ProxyResolved            *ui.Signal[proxy.Resolved]
+	ProxyErr                 *ui.Signal[string]
+	ProxyTesting             *ui.Signal[bool]
+	ProxyTestResult          *ui.Signal[string]
+	SettingsLoading          *ui.Signal[bool]
+	SettingsLoaded           *ui.Signal[bool]
+	SettingsErr              *ui.Signal[string]
 	ConfirmGoBinChange       *ui.Signal[bool]
 	PendingGoBinIndependent  *ui.Signal[bool]
 	ConfirmGoMigrate         *ui.Signal[bool]
 	ConfirmSingleGoOverwrite *ui.Signal[bool]
 	PendingOverwriteGoTool   *ui.Signal[mise.MigratedGoTool]
 	ConfirmSelfUpdate        *ui.Signal[bool]
-	ConfirmSelfUpdateAuto   *ui.Signal[bool]
-	PendingSelfUpdateAuto   *ui.Signal[bool]
+	ConfirmSelfUpdateAuto    *ui.Signal[bool]
+	PendingSelfUpdateAuto    *ui.Signal[bool]
 
 	// Activity log dialog
 	LogOpen   *ui.Signal[bool]
@@ -279,83 +280,83 @@ func NewState() *State {
 	}
 
 	st := &State{
-		Client:                mise.NewClient(),
-		Page:                  ui.NewSignal(startPage),
-		WorkDir:               ui.NewSignal(workDir),
-		RecentDirs:            ui.NewSignalFunc(recents, slices.Equal),
-		MiseVersion:           ui.NewSignal("检测中…"),
-		ThemeMode:             ui.NewSignal(themeIdx),
-		CommandPalette:        pal,
-		FileDragHover:         ui.NewSignal(false),
-		Loading:               ui.NewSignal(false),
-		BusyMessage:           ui.NewSignal(""),
-		BusyElapsedSec:        ui.NewSignal(0),
-		LiveOutput:            ui.NewSignal(""),
-		ErrorMsg:              ui.NewSignal(""),
-		ConfigListErr:         ui.NewSignal(""),
-		EnvErr:                ui.NewSignal(""),
-		Tools:                 ui.NewSignalFunc([]mise.ToolGroup(nil), nil),
-		ToolQuery:             ui.NewSignal(""),
-		ToolFilter:            ui.NewSignal(0),
-		SelectedTools:         ui.NewSet[string](),
-		ConfirmBatchUninstall: ui.NewSignal(false),
-		InstallOpen:           ui.NewSignal(false),
-		InstallTool:           ui.NewSignal(""),
-		InstallVersion:        ui.NewSignal("latest"),
-		InstallScope:          ui.NewSignal(1),
-		RegistryTools:         ui.NewSignalFunc([]mise.RegistryTool(nil), nil),
-		RegistryLoaded:        ui.NewSignal(false),
-		RemoteVersions:        ui.NewSignalFunc([]string(nil), slices.Equal),
-		RemoteLoading:         ui.NewSignal(false),
-		RemoteForTool:         ui.NewSignal(""),
-		ConfirmUninstall:      ui.NewSignal(false),
-		PendingUninstall:      ui.NewSignal(UninstallTarget{}),
-		ConfirmDiscard:        ui.NewSignal(false),
-		ConfirmOverwrite:      ui.NewSignal(false),
-		Configs:               ui.NewSignalFunc([]mise.ConfigFile(nil), nil),
-		SelectedConfig:        ui.NewSignal(""),
-		ConfigReadErr:         ui.NewSignal(""),
-		ConfigSavedNotice:     ui.NewSignal(false),
-		EditorBuf:             buf,
-		EditorState:           edState,
-		ConfigDirtyTick:       ui.NewSignal(0),
-		EnvVars:               ui.NewSignalFunc([]mise.EnvVar(nil), nil),
-		EnvQuery:              ui.NewSignal(""),
-		EnvFilter:             ui.NewSignal(0),
-		ShowSecrets:           ui.NewSignal(false),
-		DoctorReport:            ui.NewSignalFunc(mise.DoctorReport{}, nil),
-		DoctorLoading:           ui.NewSignal(false),
-		DoctorLoaded:            ui.NewSignal(false),
-		DoctorErr:               ui.NewSignal(""),
-		GoSetGobin:              ui.NewSignalFunc(mise.GoSetGobinSetting{Effective: true}, nil),
-		GoBinPath:               ui.NewSignalFunc(mise.GoBinPathStatus{}, nil),
-		MigrableGoTools:         ui.NewSignalFunc([]mise.MigratedGoTool(nil), nil),
-		MiseSelf:                ui.NewSignalFunc(mise.MiseSelfInfo{Status: mise.UpdateUnchecked, Method: mise.InstallUnknown}, nil),
-		SelfUpdateChecking:      ui.NewSignal(false),
-		SelfUpdateAuto:          ui.NewSignal(false),
-		CheckUpdateOnLaunch:     ui.NewSignal(ps.CheckUpdateOnLaunch),
-		ProxyMode:               ui.NewSignal(proxyIdx),
-		ProxyURL:                ui.NewSignal(initProxyCfg.ManualURL),
-		ProxyNoProxy:            ui.NewSignal(initProxyCfg.NoProxy),
-		ProxyResolved:           ui.NewSignalFunc(proxy.Resolved{SourceDesc: "检测中…"}, nil),
-		ProxyErr:                ui.NewSignal(""),
-		ProxyTesting:            ui.NewSignal(false),
-		ProxyTestResult:         ui.NewSignal(""),
-		SettingsLoading:         ui.NewSignal(false),
-		SettingsLoaded:          ui.NewSignal(false),
-		SettingsErr:             ui.NewSignal(""),
+		Client:                   mise.NewClient(),
+		Page:                     ui.NewSignal(startPage),
+		WorkDir:                  ui.NewSignal(workDir),
+		RecentDirs:               ui.NewSignalFunc(recents, slices.Equal),
+		MiseVersion:              ui.NewSignal("检测中…"),
+		ThemeMode:                ui.NewSignal(themeIdx),
+		CommandPalette:           pal,
+		FileDragHover:            ui.NewSignal(false),
+		Loading:                  ui.NewSignal(false),
+		BusyMessage:              ui.NewSignal(""),
+		BusyElapsedSec:           ui.NewSignal(0),
+		LiveOutput:               ui.NewSignal(""),
+		ErrorMsg:                 ui.NewSignal(""),
+		ConfigListErr:            ui.NewSignal(""),
+		EnvErr:                   ui.NewSignal(""),
+		Tools:                    ui.NewSignalFunc([]mise.ToolGroup(nil), nil),
+		ToolQuery:                ui.NewSignal(""),
+		ToolFilter:               ui.NewSignal(0),
+		SelectedTools:            ui.NewSet[string](),
+		ConfirmBatchUninstall:    ui.NewSignal(false),
+		InstallOpen:              ui.NewSignal(false),
+		InstallTool:              ui.NewSignal(""),
+		InstallVersion:           ui.NewSignal("latest"),
+		InstallScope:             ui.NewSignal(1),
+		RegistryTools:            ui.NewSignalFunc([]mise.RegistryTool(nil), nil),
+		RegistryLoaded:           ui.NewSignal(false),
+		RemoteVersions:           ui.NewSignalFunc([]string(nil), slices.Equal),
+		RemoteLoading:            ui.NewSignal(false),
+		RemoteForTool:            ui.NewSignal(""),
+		ConfirmUninstall:         ui.NewSignal(false),
+		PendingUninstall:         ui.NewSignal(UninstallTarget{}),
+		ConfirmDiscard:           ui.NewSignal(false),
+		ConfirmOverwrite:         ui.NewSignal(false),
+		Configs:                  ui.NewSignalFunc([]mise.ConfigFile(nil), nil),
+		SelectedConfig:           ui.NewSignal(""),
+		ConfigReadErr:            ui.NewSignal(""),
+		ConfigSavedNotice:        ui.NewSignal(false),
+		EditorBuf:                buf,
+		EditorState:              edState,
+		ConfigDirtyTick:          ui.NewSignal(0),
+		EnvVars:                  ui.NewSignalFunc([]mise.EnvVar(nil), nil),
+		EnvQuery:                 ui.NewSignal(""),
+		EnvFilter:                ui.NewSignal(0),
+		ShowSecrets:              ui.NewSignal(false),
+		DoctorReport:             ui.NewSignalFunc(mise.DoctorReport{}, nil),
+		DoctorLoading:            ui.NewSignal(false),
+		DoctorLoaded:             ui.NewSignal(false),
+		DoctorErr:                ui.NewSignal(""),
+		GoSetGobin:               ui.NewSignalFunc(mise.GoSetGobinSetting{Effective: true}, nil),
+		GoBinPath:                ui.NewSignalFunc(mise.GoBinPathStatus{}, nil),
+		MigrableGoTools:          ui.NewSignalFunc([]mise.MigratedGoTool(nil), nil),
+		MiseSelf:                 ui.NewSignalFunc(mise.MiseSelfInfo{Status: mise.UpdateUnchecked, Method: mise.InstallUnknown}, nil),
+		SelfUpdateChecking:       ui.NewSignal(false),
+		SelfUpdateAuto:           ui.NewSignal(false),
+		CheckUpdateOnLaunch:      ui.NewSignal(ps.CheckUpdateOnLaunch),
+		ProxyMode:                ui.NewSignal(proxyIdx),
+		ProxyURL:                 ui.NewSignal(initProxyCfg.ManualURL),
+		ProxyNoProxy:             ui.NewSignal(initProxyCfg.NoProxy),
+		ProxyResolved:            ui.NewSignalFunc(proxy.Resolved{SourceDesc: "检测中…"}, nil),
+		ProxyErr:                 ui.NewSignal(""),
+		ProxyTesting:             ui.NewSignal(false),
+		ProxyTestResult:          ui.NewSignal(""),
+		SettingsLoading:          ui.NewSignal(false),
+		SettingsLoaded:           ui.NewSignal(false),
+		SettingsErr:              ui.NewSignal(""),
 		ConfirmGoBinChange:       ui.NewSignal(false),
 		PendingGoBinIndependent:  ui.NewSignal(true),
 		ConfirmGoMigrate:         ui.NewSignal(false),
 		ConfirmSingleGoOverwrite: ui.NewSignal(false),
 		PendingOverwriteGoTool:   ui.NewSignalFunc(mise.MigratedGoTool{}, nil),
 		ConfirmSelfUpdate:        ui.NewSignal(false),
-		ConfirmSelfUpdateAuto:   ui.NewSignal(false),
-		PendingSelfUpdateAuto:   ui.NewSignal(false),
-		LogOpen:               ui.NewSignal(false),
-		Logs:                  ui.NewSignalFunc([]LogEntry(nil), nil),
-		Python:                NewPythonState(ps.PythonScanRoots, workDir),
-		watchedMtimes:         map[string]int64{},
+		ConfirmSelfUpdateAuto:    ui.NewSignal(false),
+		PendingSelfUpdateAuto:    ui.NewSignal(false),
+		LogOpen:                  ui.NewSignal(false),
+		Logs:                     ui.NewSignalFunc([]LogEntry(nil), nil),
+		Python:                   NewPythonState(ps.PythonScanRoots, workDir),
+		watchedMtimes:            map[string]int64{},
 	}
 
 	if ps.WindowWidth >= 860 && ps.WindowHeight >= 560 {
@@ -367,6 +368,10 @@ func NewState() *State {
 		}
 		st.hasWinBounds = ps.HasWindowPos
 	}
+
+	st.FilteredTools = ui.NewMemoFunc(func() []mise.ToolGroup {
+		return filterTools(st.Tools.Get(), st.ToolQuery.Get(), st.ToolFilter.Get())
+	}, nil)
 
 	st.OutdatedCnt = ui.NewMemo(func() int {
 		n := 0
@@ -483,26 +488,55 @@ func (st *State) SetWorkDir(c *ui.Context, dir string) {
 	}
 	st.guardUnsaved(func() {
 		st.WorkDir.Set(dir)
+		c.Toast("已切换目录 · " + ShortPath(dir))
 		st.RecentDirs.Update(func(prev []string) []string {
 			return updateRecentDirs(prev, dir, maxRecentDirs)
 		})
 		go st.PersistNow()
 		st.SelectedTools.Clear()
+		st.InstallOpen.Set(false)
+		st.Tools.Set(nil)
+		st.Configs.Set(nil)
+		st.EnvVars.Set(nil)
+		st.ShowSecrets.Set(false)
+		st.ToolQuery.Set("")
+		st.ToolFilter.Set(0)
+		st.EnvQuery.Set("")
+		st.EnvFilter.Set(0)
 		st.SelectedConfig.Set("")
 		st.EditorBuf.Reset("")
 		st.EditorBuf.MarkSaved()
 		st.EditorState.SetDiagnostics(st.EditorBuf.Version(), nil)
 		st.EditorState.Refresh()
+		st.doctorGen++
+		if st.doctorCancel != nil {
+			st.doctorCancel()
+		}
+		st.DoctorLoading.Set(false)
 		st.DoctorLoaded.Set(false)
+		st.DoctorReport.Set(mise.DoctorReport{})
+		st.settingsGen++
+		if st.settingsCancel != nil {
+			st.settingsCancel()
+		}
+		st.SettingsLoading.Set(false)
+		st.SettingsLoaded.Set(false)
 		st.Python.ResetProjectView()
-		st.RefreshAll(c)
-		if st.Page.Peek() == PageDoctor {
-			st.RunDoctor(c)
-		}
-		if st.Page.Peek() == PagePython {
-			st.Python.LoadProject(c, st)
-		}
+		st.refreshPage(c)
 	})
+}
+
+// Keep toolbar, command palette, retry and keyboard refresh in sync.
+func (st *State) refreshPage(c *ui.Context) {
+	st.RefreshAll(c)
+	switch st.Page.Peek() {
+	case PageDoctor:
+		st.RunDoctor(c)
+	case PagePython:
+		st.Python.LoadProject(c, st)
+	case PageSettings:
+		st.LoadSettings(c)
+	}
 }
 
 // AttachWindow binds the mygo.Window and persists window size/position on resize and move.
@@ -642,7 +676,6 @@ func (st *State) HandleDroppedPaths(c *ui.Context, paths []string) {
 		}
 		if isValidDir(target) {
 			st.SetWorkDir(c, target)
-			c.Toast("已切换到拖入目录: " + ShortPath(target))
 			return
 		}
 	}
@@ -679,7 +712,6 @@ func (st *State) ChooseWorkDir(c *ui.Context) {
 		}
 		c.Post(func() {
 			st.SetWorkDir(c, paths[0])
-			c.Toast("已切换目录: " + ShortPath(paths[0]))
 		})
 	}()
 }
@@ -1245,6 +1277,29 @@ func (st *State) LoadRegistry(c *ui.Context) {
 	}()
 }
 
+func (st *State) resetRemoteVersions() {
+	if st.remoteCancel != nil {
+		st.remoteCancel()
+		st.remoteCancel = nil
+	}
+	st.remoteGen++
+	st.RemoteLoading.Set(false)
+	st.RemoteForTool.Set("")
+	st.RemoteVersions.Set(nil)
+}
+
+func (st *State) openInstall(c *ui.Context, name string) {
+	st.resetRemoteVersions()
+	st.InstallTool.Set(name)
+	st.InstallVersion.Set("latest")
+	st.InstallOpen.Set(true)
+	if name == "" {
+		st.LoadRegistry(c)
+	} else {
+		st.FetchRemoteVersions(c, name)
+	}
+}
+
 // FetchRemoteVersions loads available versions for a tool via `mise ls-remote`.
 // Earlier in-flight requests are cancelled and discarded via generation ID.
 func (st *State) FetchRemoteVersions(c *ui.Context, tool string) {
@@ -1496,7 +1551,7 @@ func (st *State) CancelMutation(c *ui.Context) {
 
 // OpenConfig loads a config file into the code editor, prompting if unsaved edits exist.
 func (st *State) OpenConfig(c *ui.Context, path string) {
-	if path == st.SelectedConfig.Peek() && !st.EditorBuf.Modified() {
+	if path == st.SelectedConfig.Peek() {
 		return
 	}
 	st.guardUnsaved(func() {
@@ -1594,7 +1649,9 @@ func (st *State) ReloadCurrentConfig(c *ui.Context) {
 		return
 	}
 	st.openConfigUnchecked(path)
-	c.Toast("已重新加载 " + filepath.Base(path))
+	if st.ConfigReadErr.Peek() == "" {
+		c.Toast("已重新加载 " + filepath.Base(path))
+	}
 }
 
 // CreateProjectConfig creates mise.toml in the current working directory and opens it.

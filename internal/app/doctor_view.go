@@ -65,8 +65,9 @@ func doctorView(st *State) {
 				})
 			}, func() {
 				ui.Dynamic(func() {
-					rep := st.DoctorReport.Get()
-					doctorContent(st, c, rep)
+					if st.DoctorLoaded.Get() && st.DoctorErr.Get() == "" {
+						doctorContent(st, c, st.DoctorReport.Get())
+					}
 				})
 			})
 		})
@@ -76,82 +77,44 @@ func doctorView(st *State) {
 func doctorContent(st *State, c *ui.Context, rep mise.DoctorReport) {
 	isHealthy := len(rep.Problems) == 0 && len(rep.Warnings) == 0
 
-	// Hero status card: celebratory green check when healthy, bold KPI counters when issues exist
 	ui.Column().Style(cardStyle).Children(func() {
-		if isHealthy {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-				ui.Box().Style(
-					s.Width(44),
-					s.Height(44),
-					s.Radius(999),
-					s.Background(successFg),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-				).Children(func() {
-					ui.Text("✓").Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Palette.AccentText))
-				})
-				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Text("环境健康").Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(successFg))
-					ui.Text("未发现 mise 配置或 PATH 问题，当前环境状态良好。").Style(mutedText)
-				})
-			})
-		} else {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(24)).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("问题").Style(sectionHeading)
-					ui.Text(fmt.Sprint(len(rep.Problems))).Style(kpiNumber, s.Dynamic(func() s.Attr {
-						if len(rep.Problems) > 0 {
-							return s.TextColor(dangerFg)
-						}
-						return s.TextColor(s.Palette.TextMuted)
-					}))
-				})
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("警告").Style(sectionHeading)
-					ui.Text(fmt.Sprint(len(rep.Warnings))).Style(kpiNumber, s.Dynamic(func() s.Attr {
-						if len(rep.Warnings) > 0 {
-							return s.TextColor(warnFg)
-						}
-						return s.TextColor(s.Palette.TextMuted)
-					}))
-				})
-			})
-		}
-
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-				if isHealthy {
-					ui.Text("0 问题 · 0 警告").Style(pillSuccess)
-				} else {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				fg := successFg
+				title := "环境健康"
+				if !isHealthy {
+					fg = warnFg
+					title = fmt.Sprintf("发现 %d 条警告", len(rep.Warnings))
 					if len(rep.Problems) > 0 {
-						ui.Text(fmt.Sprintf("%d 个问题", len(rep.Problems))).Style(pillDanger)
-					}
-					if len(rep.Warnings) > 0 {
-						ui.Text(fmt.Sprintf("%d 个警告", len(rep.Warnings))).Style(pillWarn)
+						fg = dangerFg
+						title = fmt.Sprintf("%d 个问题 · %d 条警告", len(rep.Problems), len(rep.Warnings))
 					}
 				}
-
-				if rep.Activated != nil {
-					if *rep.Activated {
-						ui.Text("Shell 已激活").Style(pillSuccess)
-					} else {
-						ui.Text("GUI 进程未激活（Finder 启动属正常，终端激活状态以终端为准）").Style(pillMuted)
-					}
-				}
-
-				if rep.ShimsOnPath != nil {
-					if *rep.ShimsOnPath {
-						ui.Text("Shims 在 PATH 中").Style(pillAccent)
-					} else {
-						ui.Text("Shims 未加入 PATH").Style(pillMuted)
-					}
-				}
+				ui.Icon(iconHealth).Style(s.Width(22), s.Height(22), s.TextColor(fg))
+				ui.Text(title).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(fg))
 			})
-
 			if rep.Version != "" {
 				ui.Text(rep.Version).Style(monoText, s.TextColor(s.Palette.TextMuted))
 			}
 		})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+			if rep.Activated != nil {
+				if *rep.Activated {
+					ui.Text("Shell 已激活").Style(pillSuccess)
+				} else {
+					ui.Text("GUI 进程未激活（Finder 启动属正常，终端激活状态以终端为准）").Style(pillMuted)
+				}
+			}
+
+			if rep.ShimsOnPath != nil {
+				if *rep.ShimsOnPath {
+					ui.Text("Shims 在 PATH 中").Style(pillAccent)
+				} else {
+					ui.Text("Shims 未加入 PATH").Style(pillMuted)
+				}
+			}
+		})
+
 	})
 
 	// Problems section (highlighted)
@@ -240,17 +203,9 @@ func doctorContent(st *State, c *ui.Context, rep mise.DoctorReport) {
 	// Raw output card
 	if rep.RawOutput != "" {
 		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text("原始诊断输出").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.Padding(12),
-				s.Radius(8),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
-			).Children(func() {
-				ui.Text(rep.RawOutput).Style(monoText, s.TextColor(s.Palette.TextMuted))
-			})
+			ui.Collapsible("原始诊断输出", ui.NewSignal(false), func() {
+				ui.Text(rep.RawOutput).Style(monoText, s.TextColor(s.Palette.TextMuted), s.Padding(10))
+			}).Style(s.Width(s.Fill))
 		})
 	}
 }
